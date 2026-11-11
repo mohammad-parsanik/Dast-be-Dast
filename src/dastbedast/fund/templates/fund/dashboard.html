@@ -49,15 +49,15 @@
     {% endfor %}
     <tr><th colspan="2">جمع</th><th dir="ltr">{{ payouts_total_fmt }}</th><th></th></tr>
   </table>
-  <p><a class="button" href="{% url 'fund_payout_export' %}">دریافت فایل پرداخت گروهی</a>
-    <small>(قالب موقت؛ پس از انتخاب بانک با قالب آن جایگزین می‌شود)</small></p>
   {% else %}<p>پرداختی برای این ماه نیست.</p>{% endif %}
+  <p><a class="button" href="{% url 'fund_payouts' %}">لیست پرداخت و ثبت «پرداخت انجام شد»</a>
+    <small>(شامل وام‌های تأییدشده منتظر پرداخت و فایل پرداخت گروهی)</small></p>
 </div>
 
 <div class="module">
   <h2>پیش‌بینی ماهانه</h2>
   <p>قابل وام دادن اکنون (پس از حاشیه اطمینان): <strong dir="ltr">{{ free_to_lend }}</strong></p>
-  {% if forecast.shortfall_months %}<p class="errornote">کسری نقد در ماه‌های: {{ shortfall }} — ابزار تعویق را در صفحه قرارداد وام‌دهندگان ببینید.</p>{% endif %}
+  {% if forecast.shortfall_months %}<p class="errornote">کسری نقد در ماه‌های: {{ shortfall }} — <a href="{% url 'fund_deferral' %}">ابزار تعویق</a> را ببینید.</p>{% endif %}
   <table>
     <tr><th>ماه</th><th>ورودی مورد انتظار</th><th>خروجی مورد انتظار</th><th>نقد پایان ماه</th></tr>
     {% for r in forecast_rows %}
@@ -66,5 +66,19 @@
   </table>
   <p>معوقات قابل وصول که در ماه جاری حساب شده: <span dir="ltr">{{ overdue_in }}</span> —
      اقساط وام‌های «در بررسی» که حساب نشده: <span dir="ltr">{{ at_risk }}</span></p>
+  <p><a class="button" href="{% url 'fund_deferral' %}">ابزار تعویق بازپرداخت وام‌دهندگان</a></p>
+</div>
+
+<div class="module">
+  <h2>ورودی و خروجی واقعی ماه‌های اخیر</h2>
+  <table>
+    <tr><th>ماه</th><th>اقساط</th><th>قرض‌دهی</th><th>اهدا و کمک</th><th>جمع ورودی</th>
+      <th>پرداخت وام</th><th>بازپرداخت</th><th>کارمزد و سایر</th><th>جمع خروجی</th><th>خالص</th></tr>
+    {% for r in actual_rows %}
+    <tr dir="ltr"><td>{{ r.month }}</td><td>{{ r.installments }}</td><td>{{ r.deposits }}</td><td>{{ r.gifts }}</td><th>{{ r.in }}</th>
+      <td>{{ r.disbursements }}</td><td>{{ r.payouts }}</td><td>{{ r.costs }}</td><th>{{ r.out }}</th><th>{{ r.net }}</th></tr>
+    {% endfor %}
+  </table>
+  <p>تراکنش‌های برگشت‌خورده و مانده اول دوره در این جدول نیستند.</p>
 </div>
 {% endblock %}

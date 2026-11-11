@@ -6,7 +6,7 @@ directly. Each function enforces the money-safety rules in CLAUDE.md and PLAN §
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -16,7 +16,7 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 
 from dastbedast.core import forecast as fc
-from dastbedast.core import ledger
+from dastbedast.core import ledger, report
 from dastbedast.core import schedule as sch
 from dastbedast.core.allocation import OpenAgreement, allocate_fifo
 from dastbedast.core.jalali import JMonth
@@ -26,6 +26,7 @@ from .models import (
     Adjustment,
     Agreement,
     Allocation,
+    BankAccount,
     FundAccount,
     Installment,
     LoanRequest,
@@ -470,7 +471,7 @@ def pending_disbursements() -> int:
     )
 
 
-def _active(kind: str) -> list[Agreement]:
+def active_agreements(kind: str) -> list[Agreement]:
     return list(Agreement.objects.filter(kind=kind, status=Agreement.Status.ACTIVE).select_related("person"))
 
 
@@ -478,7 +479,7 @@ def surplus() -> fc.SurplusAlert | None:
     """PLAN §4.3: only today's cash counts, never what borrowers still owe."""
     regular_remaining = 0
     subordinated = []
-    for a in _active(Agreement.Kind.DEPOSIT):
+    for a in active_agreements(Agreement.Kind.DEPOSIT):
         if a.subordinated and a.active_version is None:
             subordinated.append(fc.Subordinated(a, a.opened_on or date.min, outstanding(a)))
         else:
@@ -500,7 +501,7 @@ class OverdueRow:
 def overdue(on: date | None = None) -> list[OverdueRow]:
     on = on or today()
     rows = []
-    for a in _active(Agreement.Kind.LOAN):
+    for a in active_agreements(Agreement.Kind.LOAN):
         plan, paid = a.plan(), paid_total(a)
         missed = sch.missed(plan, paid, on)
         if missed:
@@ -508,20 +509,10 @@ def overdue(on: date | None = None) -> list[OverdueRow]:
     return rows
 
 
-def monthly_forecast(on: date | None = None, horizon: int = 12, margin: int = 0) -> fc.Forecast:
-    on = on or today()
-    flows = []
-    for a in _active(Agreement.Kind.LOAN):
-        plan, paid = a.plan(), paid_total(a)
-        flows.append(
-            fc.ScheduledFlow(plan, paid, incoming=True, collectible=sch.standing(plan, paid, on) != sch.Standing.REVIEW)
-        )
-    for a in _active(Agreement.Kind.DEPOSIT):
-        if a.active_version is not None:
-            flows.append(fc.ScheduledFlow(a.plan(), paid_total(a), incoming=False))
+def pledges(on: date) -> list[tuple[Agreement, fc.Pledge]]:
     month = JMonth.of(on)
-    pledges = []
-    for a in _active(Agreement.Kind.PLEDGE):
+    result = []
+    for a in active_agreements(Agreement.Kind.PLEDGE):
         first = JMonth.of(a.opened_on or on)
         last = first.plus(a.pledge_months - 1) if a.pledge_months else None
         received = (
@@ -536,5 +527,128 @@ def monthly_forecast(on: date | None = None, horizon: int = 12, margin: int = 0)
             ).aggregate(s=Sum("amount"))["s"]
             or 0
         )
-        pledges.append(fc.Pledge(a.principal, first, last, received))
-    return fc.forecast(on, cash_on_hand(), flows, pledges, pending_disbursements(), horizon=horizon, margin=margin)
+        result.append((a, fc.Pledge(a.principal, first, last, received)))
+    return result
+
+
+def monthly_forecast(
+    on: date | None = None, horizon: int = 12, margin: int = 0, deferrals: Mapping[int, int] | None = None
+) -> fc.Forecast:
+    """``deferrals`` (deposit agreement pk → months) previews the deferral tool without saving anything."""
+    on = on or today()
+    flows = []
+    for a in active_agreements(Agreement.Kind.LOAN):
+        plan, paid = a.plan(), paid_total(a)
+        flows.append(
+            fc.ScheduledFlow(plan, paid, incoming=True, collectible=sch.standing(plan, paid, on) != sch.Standing.REVIEW)
+        )
+    for a in active_agreements(Agreement.Kind.DEPOSIT):
+        if a.active_version is not None:
+            plan, paid = a.plan(), paid_total(a)
+            if deferrals and a.pk in deferrals and sch.unpaid_part(plan, paid):
+                plan = sch.shift_unpaid(plan, paid, deferrals[a.pk])
+            flows.append(fc.ScheduledFlow(plan, paid, incoming=False))
+    return fc.forecast(
+        on, cash_on_hand(), flows, [p for _, p in pledges(on)], pending_disbursements(), horizon=horizon, margin=margin
+    )
+
+
+def monthly_actuals(on: date | None = None, months: int = 6) -> list[report.ActualRow]:
+    """Confirmed money in and out for the last ``months`` Jalali months, the current one included.
+
+    Opening balances are not a flow, and a reversed record and its reversal cancel out: all are left out.
+    """
+    current = JMonth.of(on or today())
+    first = current.plus(1 - months)
+    txs = Transaction.objects.filter(
+        status=CONFIRMED,
+        reverses__isnull=True,
+        reversal__isnull=True,
+        occurred_at__date__gte=first.first_day(),
+        occurred_at__date__lte=current.last_day(),
+    ).exclude(kind=K.OPENING)
+    entries = [report.Entry(timezone.localtime(t.occurred_at).date(), t.ledger_kind, t.amount) for t in txs]
+    return report.actuals(entries, first, current)
+
+
+# --- payout list -------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PayoutItem:
+    """A row of the month's payout list: a lender payout that is due, or an approved loan to disburse."""
+
+    agreement: Agreement
+    amount: int
+    kind: ledger.Kind
+    account: BankAccount | None
+
+    @property
+    def key(self) -> str:
+        return f"{'d' if self.kind is K.DISBURSEMENT else 'p'}{self.agreement.pk}"
+
+
+def lender_payouts(month: JMonth) -> list[PayoutItem]:
+    """Lender installments due by the end of ``month`` and not yet paid."""
+    end = month.last_day()
+    items = []
+    for a in active_agreements(Agreement.Kind.DEPOSIT):
+        due = sum(c.remaining for c in sch.cover(a.plan(), paid_total(a)) if c.due_date <= end)
+        if due > 0:
+            items.append(PayoutItem(a, due, K.PAYOUT, a.person.bank_accounts.filter(is_active=True).first()))
+    return items
+
+
+def payout_items(month: JMonth) -> list[PayoutItem]:
+    items = lender_payouts(month)
+    pending = Agreement.objects.filter(kind=Agreement.Kind.LOAN, status=Agreement.Status.PENDING)
+    for a in pending.select_related("person", "loan_request__bank_account"):
+        request = getattr(a, "loan_request", None)
+        account = (request.bank_account if request else None) or a.person.bank_accounts.filter(is_active=True).first()
+        items.append(PayoutItem(a, a.principal, K.DISBURSEMENT, account))
+    return items
+
+
+@db_transaction.atomic
+def record_payouts(
+    keys: Sequence[str], fund_account: FundAccount, occurred_at: datetime, user: UserLike | None, confirm_now: bool
+) -> list[ConfirmResult]:
+    """Record the ticked rows of the payout list as outgoing transactions (PLAN §5.2), all or nothing.
+
+    The admin ticking the rows is the confirmation; amounts are taken from the list, never from the form.
+    """
+    by_key = {item.key: item for item in payout_items(JMonth.of(today()))}
+    if not keys:
+        raise ServiceError("هیچ ردیفی انتخاب نشده است.")
+    results = []
+    for key in dict.fromkeys(keys):
+        item = by_key.get(key)
+        if item is None:
+            raise ServiceError("یکی از ردیف‌ها دیگر در لیست پرداخت نیست؛ صفحه را تازه کنید.")
+        if Transaction.objects.filter(
+            agreement=item.agreement, kind=item.kind, status=Transaction.Status.DRAFT
+        ).exists():
+            raise ServiceError(f"برای {item.agreement} یک پیش‌نویس پرداخت منتظر تأیید است؛ همان را تأیید کنید.")
+        tx = Transaction.objects.create(
+            fund_account=fund_account,
+            kind=item.kind,
+            amount=item.amount,
+            occurred_at=occurred_at,
+            person=item.agreement.person,
+            agreement=item.agreement,
+            note="از لیست پرداخت ماه",
+            created_by=_user(user),
+        )
+        results.append(confirm(tx, user) if confirm_now else ConfirmResult(tx))
+    return results
+
+
+@db_transaction.atomic
+def defer_many(agreements: Sequence[Agreement], months: int, reason: str, user: UserLike | None) -> None:
+    """Deferral tool (PLAN §4.1): push the selected lenders' unpaid payouts, all or nothing."""
+    if not agreements:
+        raise ServiceError("هیچ ردیفی انتخاب نشده است.")
+    for agreement in agreements:
+        if agreement.kind != Agreement.Kind.DEPOSIT:
+            raise ServiceError("ابزار تعویق فقط برای وام‌دهندگان است.")
+        defer(agreement, months, reason, user)

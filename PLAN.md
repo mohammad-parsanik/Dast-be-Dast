@@ -212,9 +212,17 @@ For each Jalali month, from the current month through the next 12:
 | Lender | when a payout is sent, and when a payout is deferred (only if an admin chooses to notify) | Safir or the bot |
 | Admins | daily digest: due today, overdue, drafts to confirm, alerts | admin Bale chat |
 
-- Message templates are editable.
-- Reminders are logged so nobody is messaged twice.
-- There is a mute switch per person, for cases handled by phone.
+- Message templates are editable (`MessageTemplate`; the defaults live in `core/reminders.py`).
+- Reminders are logged so nobody is messaged twice: each has a unique key in the `Reminder` outbox.
+- There is a mute switch per person, for cases handled by phone. It does not silence the operators'
+  follow-up task.
+- Timing uses windows, so a day without the scheduler loses nothing: borrower from 3 days before the due
+  date, again from the due date, operators' follow-up from 3 days after; sponsors in the first 5 days of
+  the month, for what they have not yet paid.
+- Lender messages are queued only when an admin ticks the box (payout list, deferral tool) or uses the
+  «پیام واریز شد» action on a payout.
+- Delivery: the bot if the person started it, otherwise (or if the bot send fails) Safir by phone; with
+  neither, the reminder is logged as having no channel. Nothing is sent outside the configured hours.
 
 ## 6. Architecture
 
@@ -241,7 +249,8 @@ For each Jalali month, from the current month through the next 12:
     records the last status sent, and the bot loop sends the difference.
 - **Safir** (the Bale bulk-messaging API, as used in `Bale-Message-Sender`) sends reminders by phone number
   to people who never started the bot.
-- **Scheduler:** a management command run by cron (or a small loop container) for reminders, alerts, and the daily digest.
+- **Scheduler:** `manage.py run_scheduler`, a small loop container: queues due reminders and the daily
+  digest, then delivers the outbox. `manage.py send_reminders` runs a single pass (for cron).
 - **Deploy:** Docker Compose (app, bot, scheduler, postgres), hosted inside Iran so the Bale APIs are
   reliably reachable (e.g. ArvanCloud, as with previous projects).
 - **Security:**
@@ -266,7 +275,8 @@ Allocation(transaction, agreement, amount)
 Adjustment(kind[write_off|to_donation], agreement, amount, reason, by)
 LoanRequest(person, requested_amount, purpose, description, repayment_choice, status,
             approved_amount, agreement?)
-Reminder(person, installment?, channel, sent_at, template, result)
+Reminder(key (unique), person?, agreement?, template, text, channel, status, attempts, error, sent_at)
+MessageTemplate(key, text)                             # overrides a default reminder wording
 ```
 
 ## 7. Automating money movement — findings
@@ -289,18 +299,20 @@ Status: ✅ done · 🟡 partly done · ⬜ not started
    schedule versioning, ledger buckets, and the invariant. Property tests for rounding and allocation.
 3. ✅ **Models, admin and roles:** superuser/operator groups, history, 2FA. No import: the fund starts fresh
    (last year's accounts are closed); each fund account gets an opening balance recorded as equity.
-4. 🟡 **SMS parsers and the transaction entry flows** in the web panel (§5.2, §5.3).
-5. 🟡 **Forecast and dashboard:** monthly report, free-to-lend, and the shortfall, surplus, and overdue alerts,
-   plus the deferral tool.
+4. ✅ **SMS parsers and the transaction entry flows** in the web panel (§5.2, §5.3), including the payout
+   tick-list (web panel and bot).
+5. ✅ **Forecast and dashboard:** monthly report with actual in/out, free-to-lend, and the shortfall, surplus,
+   and overdue alerts, plus the deferral tool with a before/after preview.
 6. ✅ **Bale bot:** borrower application, status updates, and admin flows (the three buttons, approval
-   actions, daily digest). `manage.py send_digest` sends the digest; scheduling it is part of phase 7.
-7. ⬜ **Reminders:** bot plus Safir, templates, logging.
+   actions, daily digest). `manage.py send_digest` sends the digest by hand; the scheduler sends it daily.
+7. 🟡 **Reminders:** bot plus Safir, templates, logging, scheduler. Built; the Safir client follows the
+   `Bale-Message-Sender` pattern but has not been run against the live API (access pending, §9).
 8. 🟡 **Bulk-transfer export** in the payout bank's format (Stage A).
 9. ⬜ **Bale wallet invoices** (Stage B), once §7 is verified.
 
-Still missing from the partly-done phases: recording outgoing payments by ticking rows of the payout list
-(4), actual in/out per past month in the report and a what-if preview in the deferral tool (5), and the
-payout bank's real file format (8; a placeholder CSV is exported until then).
+Still missing from the partly-done phases: a live test of Safir sending (7), and the payout bank's real
+file format (8; a placeholder CSV is exported until then, listing lender payouts and approved loans waiting
+to be paid). Not built: an automatic onboarding message to new lenders (§4.1); it is given by hand for now.
 
 ## 9. Still open
 

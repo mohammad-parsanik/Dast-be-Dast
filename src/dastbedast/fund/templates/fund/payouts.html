@@ -1,0 +1,29 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p><a href="{% url 'fund_dashboard' %}">بازگشت به وضعیت صندوق</a> — مبالغ به تومان.</p>
+{% if rows %}
+<form method="post">
+  {% csrf_token %}
+  <div class="module">
+    <h2>ردیف‌هایی را که پرداخت کرده‌اید تیک بزنید</h2>
+    <table>
+      <tr><th></th><th>شخص</th><th>قرارداد</th><th>نوع</th><th>مبلغ</th><th>شبا</th></tr>
+      {% for r in rows %}
+      <tr>
+        <td><input type="checkbox" name="row" value="{{ r.key }}" id="row-{{ r.key }}"{% if r.key in picked %} checked{% endif %}></td>
+        <td><label for="row-{{ r.key }}">{{ r.person }}</label></td>
+        <td><a href="{% url 'admin:fund_agreement_change' r.pk %}">#{{ r.pk }}</a></td>
+        <td>{{ r.kind }}</td><td dir="ltr">{{ r.amount }}</td><td dir="ltr">{{ r.iban }}</td>
+      </tr>
+      {% endfor %}
+      <tr><th colspan="4">جمع کل لیست</th><th dir="ltr">{{ total }}</th><th></th></tr>
+    </table>
+  </div>
+  <fieldset class="module aligned">{{ form.as_div }}</fieldset>
+  <p>برای هر ردیف تیک‌خورده یک تراکنش خروجی با همان مبلغ ثبت می‌شود. اگر مبلغ دیگری پرداخت کرده‌اید، تراکنش را با پیامک بانک ثبت کنید.</p>
+  <div class="submit-row"><input type="submit" class="default" value="پرداخت انجام شد"></div>
+</form>
+<p><a class="button" href="{% url 'fund_payout_export' %}">دریافت فایل پرداخت گروهی</a>
+  <small>(قالب موقت؛ پس از انتخاب بانک با قالب آن جایگزین می‌شود)</small></p>
+{% else %}<p>پرداختی برای این ماه نمانده است.</p>{% endif %}
+{% endblock %}

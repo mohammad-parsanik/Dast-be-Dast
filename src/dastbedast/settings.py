@@ -114,6 +114,17 @@ FUND_BULK_TRANSFER_FORMAT = os.environ.get("FUND_BULK_TRANSFER_FORMAT", "placeho
 # Bale bot (PLAN §6). Admins are linked to back-office users in the admin panel (bot.BotAdmin).
 BALE_BOT_TOKEN = os.environ.get("BALE_BOT_TOKEN", "")
 
+# Safir, Bale's send-by-phone API, for people who never started the bot (PLAN §5.5). Optional: without
+# a key, reminders go through the bot only and the rest are logged as having no channel.
+SAFIR_API_KEY = os.environ.get("SAFIR_API_KEY", "")
+SAFIR_BOT_ID = int(os.environ.get("SAFIR_BOT_ID") or 0)
+SAFIR_BASE_URL = os.environ.get("SAFIR_BASE_URL", "https://safir.bale.ai/api/v3")
+
+# Scheduler (manage.py run_scheduler): messages go out only between these local hours.
+REMINDER_START_HOUR = int(os.environ.get("REMINDER_START_HOUR", "9"))
+REMINDER_END_HOUR = int(os.environ.get("REMINDER_END_HOUR", "21"))
+SCHEDULER_INTERVAL_SECONDS = int(os.environ.get("SCHEDULER_INTERVAL_SECONDS", "300"))
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

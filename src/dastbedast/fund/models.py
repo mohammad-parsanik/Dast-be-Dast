@@ -10,6 +10,7 @@ from django.db import models
 from simple_history.models import HistoricalRecords
 
 from dastbedast.core import ledger, sms
+from dastbedast.core import reminders as reminder_rules
 from dastbedast.core.identity import is_valid_iban, normalize_iban, normalize_phone
 from dastbedast.core.schedule import Planned
 
@@ -429,3 +430,58 @@ class LoanRequest(models.Model):
 
     def __str__(self) -> str:
         return f"{self.person} — {self.requested_amount:,}"
+
+
+class MessageTemplate(models.Model):
+    """An admin's wording for a reminder; without a row the default in ``core.reminders`` is used."""
+
+    key = models.CharField("پیام", max_length=20, unique=True, choices=list(reminder_rules.LABELS.items()))
+    text = models.TextField("متن", help_text="جای‌نگهدارها: {name} {amount} {due_date} {month} — مبلغ به تومان است.")
+    history = HistoricalRecords()
+
+    class Meta:
+        verbose_name = "متن پیام"
+        verbose_name_plural = "متن پیام‌ها"
+
+    def __str__(self) -> str:
+        return self.get_key_display()
+
+
+class Reminder(models.Model):
+    """The outbox and log of reminders (PLAN §5.5). ``key`` is unique, so nobody is messaged twice."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "در صف"
+        SENT = "sent", "ارسال‌شده"
+        FAILED = "failed", "ناموفق"
+        SKIPPED = "skipped", "بدون راه ارتباطی"
+
+    class Channel(models.TextChoices):
+        BOT = "bot", "بازو"
+        SAFIR = "safir", "سفیر"
+        ADMINS = "admins", "مدیران"
+
+    key = models.CharField(max_length=80, unique=True, editable=False)
+    person = models.ForeignKey(
+        Person, verbose_name="شخص", null=True, blank=True, on_delete=models.PROTECT, related_name="reminders"
+    )
+    agreement = models.ForeignKey(Agreement, verbose_name="قرارداد", null=True, blank=True, on_delete=models.PROTECT)
+    template = models.CharField("پیام", max_length=20)
+    text = models.TextField("متن")
+    channel = models.CharField("کانال", max_length=10, choices=Channel.choices, blank=True)
+    status = models.CharField("وضعیت", max_length=10, choices=Status.choices, default=Status.QUEUED)
+    attempts = models.PositiveSmallIntegerField("تلاش", default=0)
+    error = models.CharField("خطا", max_length=100, blank=True)
+    created_by = models.ForeignKey(
+        User, verbose_name="به درخواست", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField("زمان ثبت", auto_now_add=True)
+    sent_at = models.DateTimeField("زمان ارسال", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "یادآوری"
+        verbose_name_plural = "یادآوری‌ها"
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return self.key

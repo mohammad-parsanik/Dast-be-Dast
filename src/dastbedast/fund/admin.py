@@ -23,7 +23,7 @@ from dastbedast.core.jalali import JMonth, format_jalali
 from dastbedast.core.money import format_tomans
 from dastbedast.core.sms import SmsParseError, dedupe_key, parse_sms
 
-from . import services
+from . import reminders, services
 from .forms import JalaliDateFormField, TomanAmountField
 from .models import (
     Adjustment,
@@ -31,7 +31,9 @@ from .models import (
     BankAccount,
     FundAccount,
     LoanRequest,
+    MessageTemplate,
     Person,
+    Reminder,
     ScheduleVersion,
     Transaction,
 )
@@ -397,7 +399,7 @@ class TransactionAdmin(SimpleHistoryAdmin):
     list_filter = ("status", "kind", "fund_account")
     search_fields = ("person__name", "note")
     autocomplete_fields = ("person", "agreement")
-    actions = ["confirm_selected", "reverse_selected"]
+    actions = ["confirm_selected", "reverse_selected", "notify_payout"]
     inlines = [AllocationInline]
 
     def get_fields(self, request: HttpRequest, obj: Transaction | None = None) -> Any:
@@ -486,6 +488,11 @@ class TransactionAdmin(SimpleHistoryAdmin):
         if count:
             messages.success(request, f"{count} تراکنش تأیید شد.")
 
+    @admin.action(description="پیام «واریز شد» به وام‌دهنده", permissions=["change"])
+    def notify_payout(self, request: HttpRequest, queryset: QuerySet[Transaction]) -> None:
+        count = sum(bool(reminders.notify_payout(tx, request.user)) for tx in queryset)
+        messages.info(request, f"{count} پیام در صف ارسال قرار گرفت (فقط بازپرداخت‌های تأییدشده، هر کدام یک بار).")
+
     @admin.action(description="برگشت تراکنش‌های انتخاب‌شده…", permissions=["change"])
     def reverse_selected(self, request: HttpRequest, queryset: QuerySet[Transaction]) -> HttpResponse | None:
         form = ReverseForm(request.POST if "reason" in request.POST else None)
@@ -557,20 +564,31 @@ class LoanRequestAdmin(SimpleHistoryAdmin):
 # --- dashboard ----------------------------------------------------------------------------------------
 
 
-def payout_rows(month: JMonth) -> list[dict[str, Any]]:
-    """Lender installments due in ``month`` (and earlier, unpaid), with the lender's active IBAN."""
-    rows = []
-    end = month.last_day()
-    for a in Agreement.objects.filter(kind=Agreement.Kind.DEPOSIT, status=Agreement.Status.ACTIVE).select_related(
-        "person"
-    ):
-        due = sum(c.remaining for c in sch.cover(a.plan(), services.paid_total(a)) if c.due_date <= end)
-        if due > 0:
-            account = a.person.bank_accounts.filter(is_active=True).first()
-            rows.append(
-                {"agreement": a, "amount": due, "account": account, "iban": mask_iban(account.iban) if account else "—"}
-            )
-    return rows
+@admin.register(MessageTemplate)
+class MessageTemplateAdmin(SimpleHistoryAdmin):
+    list_display = ("key", "text")
+    fields = ("key", "text", "default_text")
+    readonly_fields = ("default_text",)
+
+    @admin.display(description="متن پیش‌فرض")
+    def default_text(self, obj: MessageTemplate | None) -> str:
+        from dastbedast.core.reminders import DEFAULT_TEMPLATES
+
+        if obj is None or not obj.key:
+            return format_html_join("", "<p><b>{}</b><br>{}</p>", ((k, v) for k, v in DEFAULT_TEMPLATES.items()))
+        return DEFAULT_TEMPLATES.get(obj.key, "—")
+
+
+@admin.register(Reminder)
+class ReminderAdmin(ReadOnlyAdmin):
+    list_display = ("created", "template", "person", "channel", "status", "attempts", "error")
+    list_filter = ("status", "template", "channel")
+    search_fields = ("person__name",)
+
+    @admin.display(description="زمان", ordering="created_at")
+    def created(self, obj: Reminder) -> str:
+        local = timezone.localtime(obj.created_at)
+        return f"{jdate(local.date())} {local:%H:%M}"
 
 
 def dashboard_view(request: HttpRequest) -> HttpResponse:
@@ -581,7 +599,7 @@ def dashboard_view(request: HttpRequest) -> HttpResponse:
     cash = services.cash_on_hand()
     forecast = services.monthly_forecast(on, horizon=settings.FUND_FORECAST_HORIZON, margin=settings.FUND_SAFETY_MARGIN)
     month = JMonth.of(on)
-    payouts = payout_rows(month)
+    payouts = services.lender_payouts(month)
     alert = services.surplus()
     actions = {sch.Standing.FOLLOW_UP: "پیام یا تماس", sch.Standing.REVIEW: "بررسی دستی"}
     context = {
@@ -612,10 +630,15 @@ def dashboard_view(request: HttpRequest) -> HttpResponse:
         ],
         "drafts": Transaction.objects.filter(status=Transaction.Status.DRAFT).count(),
         "payout_list": [
-            {"pk": r["agreement"].pk, "person": r["agreement"].person, "amount": tomans(r["amount"]), "iban": r["iban"]}
-            for r in payouts
+            {
+                "pk": i.agreement.pk,
+                "person": i.agreement.person,
+                "amount": tomans(i.amount),
+                "iban": mask_iban(i.account.iban) if i.account else "—",
+            }
+            for i in payouts
         ],
-        "payouts_total_fmt": tomans(sum(r["amount"] for r in payouts)),
+        "payouts_total_fmt": tomans(sum(i.amount for i in payouts)),
         "month": str(month),
         "forecast": forecast,
         "free_to_lend": tomans(forecast.free_to_lend),
@@ -628,6 +651,21 @@ def dashboard_view(request: HttpRequest) -> HttpResponse:
                 "cash": tomans(r.projected_cash),
             }
             for r in forecast.rows
+        ],
+        "actual_rows": [
+            {
+                "month": str(r.month),
+                "installments": tomans(r.total(K.INSTALLMENT)),
+                "deposits": tomans(r.total(K.DEPOSIT)),
+                "gifts": tomans(r.total(K.DONATION, K.PLEDGE, K.OWNER_COVER, K.OTHER_IN)),
+                "in": tomans(r.money_in),
+                "disbursements": tomans(r.total(K.DISBURSEMENT)),
+                "payouts": tomans(r.total(K.PAYOUT)),
+                "costs": tomans(r.total(K.FEE, K.OTHER_OUT)),
+                "out": tomans(r.money_out),
+                "net": tomans(r.net),
+            }
+            for r in services.monthly_actuals(on)
         ],
         "overdue_in": tomans(forecast.overdue_in),
         "at_risk": tomans(forecast.at_risk),
@@ -642,11 +680,11 @@ def payout_export_view(request: HttpRequest) -> HttpResponse:
         raise PermissionDenied
     month = JMonth.of(services.today())
     rows = []
-    for r in payout_rows(month):
-        if r["account"] is None:
-            messages.error(request, f"{r['agreement'].person} حساب بانکی فعال ندارد.")
+    for item in services.payout_items(month):
+        if item.account is None:
+            messages.error(request, f"{item.agreement.person} حساب بانکی فعال ندارد.")
             return HttpResponseRedirect(reverse("fund_dashboard"))
-        rows.append(PayoutRow(r["account"].iban, r["account"].holder_name, r["amount"], f"Dast-be-Dast {month}"))
+        rows.append(PayoutRow(item.account.iban, item.account.holder_name, item.amount, f"Dast-be-Dast {month}"))
     try:
         body = EXPORTERS[settings.FUND_BULK_TRANSFER_FORMAT](rows)
     except BulkTransferError as exc:

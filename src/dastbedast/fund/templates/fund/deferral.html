@@ -1,0 +1,46 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p><a href="{% url 'fund_dashboard' %}">بازگشت به وضعیت صندوق</a> — مبالغ به تومان.</p>
+<p>ماه: {% for m in months %}{% if m.label == month %}<strong>{{ m.label }}</strong>{% else %}<a href="?month={{ m.param }}">{{ m.label }}</a>{% endif %}{% if not forloop.last %} | {% endif %}{% endfor %}</p>
+
+<form method="post">
+  {% csrf_token %}
+  <div class="module">
+    <h2>بازپرداخت‌های وام‌دهندگان تا پایان {{ month }}</h2>
+    {% if rows %}
+    <table>
+      <tr><th></th><th>شخص</th><th>قرارداد</th><th>مبلغ سررسیدشده</th></tr>
+      {% for r in rows %}
+      <tr>
+        <td><input type="checkbox" name="row" value="{{ r.pk }}" id="row-{{ r.pk }}"{% if r.key|slice:"1:" in picked %} checked{% endif %}></td>
+        <td><label for="row-{{ r.pk }}">{{ r.person }}</label></td>
+        <td><a href="{% url 'admin:fund_agreement_change' r.pk %}">#{{ r.pk }}</a></td>
+        <td dir="ltr">{{ r.amount }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}<p>بازپرداختی برای این ماه نیست.</p>{% endif %}
+  </div>
+  {% if rows %}
+  <fieldset class="module aligned">{{ form.as_div }}</fieldset>
+  <p>تعویق، همه اقساط پرداخت‌نشده وام‌دهنده را به همان تعداد ماه عقب می‌برد و یک نسخه جدید جدول با دلیل ثبت می‌کند.</p>
+  <div class="submit-row">
+    <button type="submit" name="do" value="preview" class="button default">پیش‌نمایش اثر</button>
+    <button type="submit" name="do" value="apply" class="button">ثبت تعویق</button>
+  </div>
+  {% endif %}
+</form>
+
+<div class="module">
+  <h2>پیش‌بینی نقد{% if preview %} — قبل و بعد از تعویق{% endif %}</h2>
+  <p>کسری نقد: {{ shortfall }}{% if preview %} ← پس از تعویق: <strong>{{ shortfall_after }}</strong>{% endif %}</p>
+  <p>قابل وام دادن اکنون: <span dir="ltr">{{ free }}</span>{% if preview %} ← پس از تعویق: <strong dir="ltr">{{ free_after }}</strong>{% endif %}</p>
+  <table>
+    <tr><th>ماه</th><th>خروجی مورد انتظار</th><th>نقد پایان ماه</th>{% if preview %}<th>خروجی پس از تعویق</th><th>نقد پس از تعویق</th>{% endif %}</tr>
+    {% for r in forecast_rows %}
+    <tr><td>{{ r.month }}</td><td dir="ltr">{{ r.out }}</td><td dir="ltr">{{ r.cash }}</td>
+      {% if preview %}<td dir="ltr">{{ r.out_after }}</td><td dir="ltr"{% if r.negative %} class="errornote"{% endif %}>{{ r.cash_after }}</td>{% endif %}</tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

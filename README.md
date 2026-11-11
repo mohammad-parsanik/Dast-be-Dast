@@ -5,9 +5,10 @@ sponsors fund a single pool; people known through a referrer borrow from it for 
 installments. The system tracks agreements and schedules on both sides, parses bank SMS notifications to
 record money in and out, forecasts monthly cash, and reminds people through a [Bale](https://bale.ai) bot.
 
-**Status:** domain core, data model, admin panel, roles, SMS paste, dashboard, forecast and the Bale bot
-(applications, status updates, admin entry flows, digest) are built. Reminders and the bank-specific
-bulk-transfer format come next.
+**Status:** domain core, data model, admin panel, roles, SMS paste, payout list, dashboard, forecast,
+deferral tool, the Bale bot (applications, status updates, admin entry flows, digest) and reminders
+(bot + Safir, scheduler) are built. Waiting on outside input: the payout bank's bulk-transfer format,
+live Safir access, and Bale wallet invoices.
 See [PLAN.md](PLAN.md) for the agreed design and §8 for phase status.
 
 Stack: Django 5.2 + PostgreSQL (SQLite locally), Jalali dates, Bale bot API + Safir, Docker Compose.
@@ -23,6 +24,7 @@ python manage.py setup_roles     # creates the "operator" group
 python manage.py createsuperuser
 python manage.py runserver       # http://localhost:8000/admin/
 python manage.py run_bot         # Bale bot, long polling (needs BALE_BOT_TOKEN in the environment)
+python manage.py run_scheduler   # reminders + daily digest loop (send_reminders runs a single pass)
 
 pytest && ruff check . && ruff format --check . && mypy
 ```
@@ -37,7 +39,9 @@ pytest && ruff check . && ruff format --check . && mypy
    as a transaction of kind «مانده اول دوره» and confirm it.
 4. Create the other admins as staff users in the **operator** group, and run `otp_setup` for each.
 5. Bot: each admin sends `/whoami` to the bot; the superuser adds them under «مدیران در بازو» with that id.
-   Schedule `docker compose exec bot python manage.py send_digest` daily (cron) for the admins' digest.
+   The `scheduler` service sends the admins' digest every morning along with the reminders.
+6. Optional: set `SAFIR_API_KEY` and `SAFIR_BOT_ID` so people who never started the bot get reminders by
+   phone number. Reminder wording can be changed under «متن پیام‌ها»; everything sent is under «یادآوری‌ها».
 
 ## Day-to-day
 
@@ -49,10 +53,18 @@ pytest && ruff check . && ruff format --check . && mypy
 - **In the bot (admins):** «دریافت قسط», «وام / اهدای جدید», «پرداخت انجام شد»: paste the bank SMS, pick
   the kind and person, then «ثبت و تأیید» or «فقط پیش‌نویس». «درخواست‌ها» lists the loan queue with
   approve/reject buttons (approve and reject ask twice); «خلاصه روز» shows the digest.
+- **Payout list:** «لیست پرداخت ماه» (admin home, dashboard, or the bot) lists this month's lender payouts
+  and approved loans waiting to be paid. Tick what you paid and press «پرداخت انجام شد»; optionally the
+  lenders get a "sent" message.
+- **Reminders:** borrowers are reminded 3 days before and on the due date; 3 days after, the admins get a
+  follow-up message. Sponsors are reminded in the first days of the month. «بی‌صدا» on a person stops
+  their reminders.
 - **Mistakes:** confirmed transactions are never edited. Use the «برگشت» action, then record the right one.
 - **Schedules:** on an agreement page use «تغییر جدول / تعویق», «سوخت» or «تبدیل به اهدا».
-- **Dashboard:** «وضعیت صندوق» on the admin home: ledger check, overdue list, this month's payouts and
-  the bulk-transfer file, the 12-month forecast, and the "pay me last" surplus alert.
+- **Cash is short:** «ابزار تعویق» shows a month's lender payouts; tick a few, preview the projection
+  before and after, then save (each deferral is a schedule version with its reason).
+- **Dashboard:** «وضعیت صندوق» on the admin home: ledger check, overdue list, this month's payouts,
+  the 12-month forecast, actual money in and out for recent months, and the "pay me last" surplus alert.
 
 > This repository is public. It must never contain real names, phone numbers, IBANs, bank messages or
 > balances — use anonymised fixtures only.

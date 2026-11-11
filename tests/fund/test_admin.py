@@ -28,6 +28,10 @@ def client_op(client, operator):
         "admin:fund_person_add",
         "admin:fund_loanrequest_changelist",
         "admin:fund_scheduleversion_changelist",
+        "admin:fund_reminder_changelist",
+        "admin:fund_messagetemplate_add",
+        "fund_payouts",
+        "fund_deferral",
     ],
 )
 def test_pages_render_for_operator(client_op, opened, name):

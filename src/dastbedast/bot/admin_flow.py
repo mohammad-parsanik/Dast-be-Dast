@@ -34,9 +34,10 @@ FLOW = "admin"
 IN_INSTALLMENT = "دریافت قسط"
 IN_NEW = "وام / اهدای جدید"
 OUT = "پرداخت انجام شد"
+PAYLIST = "لیست پرداخت ماه"
 REQUESTS = "درخواست‌ها"
 DIGEST = "خلاصه روز"
-MENU = ((IN_INSTALLMENT, IN_NEW), (OUT,), (REQUESTS, DIGEST))
+MENU = ((IN_INSTALLMENT, IN_NEW), (OUT, PAYLIST), (REQUESTS, DIGEST))
 MODES = {IN_INSTALLMENT: "installment", IN_NEW: "in_new", OUT: "out"}
 
 KINDS = {
@@ -119,6 +120,9 @@ class AdminChat:
                 return
             self.session.go(FLOW, "sms", {"mode": MODES[text]})
             self.say("متن پیامک بانک را اینجا بچسبانید.", [CANCEL_ROW])
+        elif text == PAYLIST:
+            self.session.reset()
+            self.paylist(None, [])
         elif text == REQUESTS:
             self.session.reset()
             self.list_requests()
@@ -165,6 +169,15 @@ class AdminChat:
             self.review(message_id)
         elif head in ("ok", "dr") and self.session.step == "review":
             self.record(confirm=head == "ok", message_id=message_id)
+        elif head == "pl" and self.session.step == "paylist":
+            picked = self.data.get("picked", [])
+            self.paylist(message_id, [k for k in picked if k != rest] if rest in picked else [*picked, rest])
+        elif head == "plgo" and self.session.step == "paylist":
+            self.paylist_account(message_id)
+        elif head == "pa" and self.session.step == "payaccount":
+            self.paylist_review(message_id, int(rest))
+        elif head in ("pok", "pdr") and self.session.step == "payreview":
+            self.paylist_record(confirm=head == "pok", message_id=message_id)
         else:
             self.edit(message_id, "این دکمه دیگر معتبر نیست.")
 
@@ -363,6 +376,78 @@ class AdminChat:
         else:
             text = "\n".join([f"تراکنش #{tx.pk} ثبت و تأیید شد.", *result.warnings])
         self.edit(message_id, text)
+
+    # --- «پرداخت انجام شد» by ticking rows of the month's payout list (PLAN §5.2) -------------------
+
+    def paylist(self, message_id: int | None, picked: list[str]) -> None:
+        if not self.can("fund.add_transaction"):
+            self.done("اجازه ثبت تراکنش ندارید.")
+            return
+        month = JMonth.of(services.today())
+        items = services.payout_items(month)
+        if not items:
+            self.session.reset()
+            self.edit(message_id, "پرداختی برای این ماه نمانده است.")
+            return
+        picked = [i.key for i in items if i.key in picked]
+        self.session.go(FLOW, "paylist", {"picked": picked})
+        buttons = [
+            [(f"{'☑' if i.key in picked else '☐'} {i.agreement.person} — {format_tomans(i.amount)}", f"pl:{i.key}")]
+            for i in items
+        ]
+        total = sum(i.amount for i in items if i.key in picked)
+        text = (
+            f"لیست پرداخت ماه {month} (تومان). ردیف‌هایی را که پرداخت کرده‌اید انتخاب کنید.\n"
+            f"انتخاب‌شده: {len(picked)} ردیف، جمع {format_tomans(total)}"
+        )
+        self.edit(message_id, text, [*buttons, [("ادامه ←", "plgo")], CANCEL_ROW])
+
+    def paylist_account(self, message_id: int | None) -> None:
+        if not self.data.get("picked"):
+            self.paylist(message_id, [])
+            return
+        accounts = list(FundAccount.objects.filter(is_active=True))
+        if not accounts:
+            self.session.reset()
+            self.edit(message_id, "هیچ حساب صندوقی تعریف نشده است؛ مدیر کل باید در پنل اضافه کند.")
+        elif len(accounts) == 1:
+            self.paylist_review(message_id, accounts[0].pk)
+        else:
+            self.step("payaccount")
+            buttons = [[(a.label, f"pa:{a.pk}")] for a in accounts]
+            self.edit(message_id, "از کدام حساب صندوق پرداخت شد؟", [*buttons, CANCEL_ROW])
+
+    def paylist_review(self, message_id: int | None, account_pk: int) -> None:
+        account = FundAccount.objects.filter(is_active=True, pk=account_pk).first()
+        picked = self.data.get("picked", [])
+        items = [i for i in services.payout_items(JMonth.of(services.today())) if i.key in picked]
+        if account is None or not items:
+            self.session.reset()
+            self.edit(message_id, "لیست پرداخت تغییر کرده است؛ از منو دوباره شروع کنید.")
+            return
+        self.step("payreview", account=account.pk, picked=[i.key for i in items])
+        lines = [f"پرداخت از حساب «{account.label}»، با زمان اکنون:"]
+        lines += [f"• {i.agreement.person} — {format_tomans(i.amount)} تومان" for i in items]
+        lines.append(f"جمع: {format_tomans(sum(i.amount for i in items))} تومان")
+        buttons = [[("✔ ثبت و تأیید", "pok")], [("📝 فقط پیش‌نویس", "pdr")], CANCEL_ROW]
+        self.edit(message_id, "\n".join(lines), buttons)
+
+    def paylist_record(self, confirm: bool, message_id: int | None) -> None:
+        if confirm and not self.can("fund.change_transaction"):
+            self.edit(message_id, "اجازه تأیید تراکنش ندارید.")
+            return
+        d = self.data
+        self.session.reset()
+        try:
+            results = services.record_payouts(
+                d["picked"], FundAccount.objects.get(pk=d["account"]), timezone.now(), self.user, confirm
+            )
+        except services.ServiceError as exc:
+            self.edit(message_id, f"ثبت نشد: {exc}")
+            return
+        state = "ثبت و تأیید شد" if confirm else "به‌صورت پیش‌نویس ثبت شد و منتظر تأیید است"
+        warnings = [w for r in results for w in r.warnings]
+        self.edit(message_id, "\n".join([f"{len(results)} پرداخت {state}.", *warnings]))
 
     # --- loan requests ------------------------------------------------------------------------------
 
