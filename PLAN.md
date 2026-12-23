@@ -48,7 +48,8 @@ Every flow maps onto **Agreement → Schedule → Installments**, with **Transac
 - `equal(n, start_offset_months)`: the two defaults above
 - `balloon(skip_months)`: nothing for N months, then the whole amount (e.g. "nothing for 3 months, then all")
 - `single(date)`: one payment at a fixed, possibly far-off, date (used for subordinated lenders who agree on a date)
-- `custom`: free list of `(due_date, amount)`
+- `custom`: free list of `(due_date, amount)`, typed one row per line (Jalali date, tomans). Unlike the other
+  templates it keeps the exact day typed, so one row is also a `single(date)` on an exact day
 - `subordinated`: no dates; paid when the surplus rule fires (§4.3)
 
 ### Dates and amounts
@@ -85,7 +86,9 @@ that month's lender payouts. The admin picks a few lenders to push to a later mo
 projection immediately. Only the selected lenders need to be contacted, and each deferral is a schedule
 version with its reason.
 
-- Lenders are told when they join that the fund carries risk. The onboarding message states this.
+- Lenders are told when they join that the fund carries risk. The onboarding message states this. It is the
+  editable `lender_welcome` template, queued once per lender on the first scheduler pass where they both have an
+  active (confirmed) deposit and are linked to the bot, in whichever order that happened. It respects the mute switch.
 - If the owner personally covers a loss, it is recorded as an `owner_cover` transaction, which counts as equity.
 
 ### 4.2 Sponsors (monthly contributors)
@@ -106,8 +109,10 @@ alert when available ≥ the balance of the first subordinated lender in line
   order, whose balance fits in `available` cumulatively; it stops at the first one who does not fit.
 - The admin then chooses one of:
   - (a) repay them (a schedule is generated),
-  - (b) keep lending and snooze the alert,
-  - (c) convert them to a `single(date)` schedule at an agreed far-off date.
+  - (b) keep lending and snooze the alert until a date they pick. The snooze covers the whole alert, on the
+    dashboard and in the digest; the dashboard shows that it is snoozed and can end it early,
+  - (c) convert them to a `single(date)` schedule at an agreed far-off date: «یکجا در یک ماه مشخص» on the
+    agreement's schedule page (due at the end of that month, per §3), or a one-row custom schedule for an exact day.
 
 ### 4.4 Overdue and default
 | State | Trigger | System action |
@@ -153,7 +158,8 @@ The bot collects:
 After submitting, the application moves through these statuses: `new → contacting → referrer approved →
 approved (final amount + schedule) → disbursed`, or it can end as `rejected` / `withdrawn`.
 
-- The approval queue is ordered manually. There is no automatic priority.
+- The approval queue (`new`, `contacting`, `referrer approved`) is ordered manually, in the admin list or with
+  the buttons under each request in the bot. There is no automatic priority: new requests join at the end.
 - The applicant gets a bot message at each status change.
 - When the loan is disbursed, the admin records the outgoing transaction and the schedule starts.
 - A second loan is allowed while an earlier one is still open, with FIFO allocation (§3).
@@ -208,8 +214,8 @@ For each Jalali month, from the current month through the next 12:
 | Who | When | Channel |
 |---|---|---|
 | Borrower | 3 days before due; on the due date; +3 days → operator follow-up task | Bale bot (they started it when applying) |
-| Sponsor | at the start of each month | Safir (by phone number) or the bot |
-| Lender | when a payout is sent, and when a payout is deferred (only if an admin chooses to notify) | Safir or the bot |
+| Sponsor | at the start of each month | the bot (Safir later) |
+| Lender | once, the onboarding message (§4.1); when a payout is sent, and when a payout is deferred (only if an admin chooses to notify) | the bot (Safir later) |
 | Admins | daily digest: due today, overdue, drafts to confirm, alerts | admin Bale chat |
 
 - Message templates are editable (`MessageTemplate`; the defaults live in `core/reminders.py`).
@@ -219,10 +225,28 @@ For each Jalali month, from the current month through the next 12:
 - Timing uses windows, so a day without the scheduler loses nothing: borrower from 3 days before the due
   date, again from the due date, operators' follow-up from 3 days after; sponsors in the first 5 days of
   the month, for what they have not yet paid.
-- Lender messages are queued only when an admin ticks the box (payout list, deferral tool) or uses the
+- Apart from the onboarding message, lender messages are queued only when an admin ticks the box (payout list, deferral tool) or uses the
   «پیام واریز شد» action on a payout.
 - Delivery: the bot if the person started it, otherwise (or if the bot send fails) Safir by phone; with
   neither, the reminder is logged as having no channel. Nothing is sent outside the configured hours.
+- **For now people are assumed to use the bot** (owner's decision, 2026-12-23). Safir is for later: its code stays
+  and is simply left unconfigured.
+- **Linking people to the bot.** `/start` offers non-admins two choices: apply for a loan, or register their
+  number to receive messages. Registration accepts only the sender's own contact, shared with Bale's button:
+
+  | The number belongs to | Result |
+  |---|---|
+  | a person with no Bale id, and this Bale id is free | linked |
+  | a person already linked to this Bale id | told so |
+  | a person linked to another Bale id, or this Bale id belongs to someone else | nothing changes; neutral reply, and the admins get a task (at most one a day per person and Bale id) |
+  | nobody | nobody is created; told to contact the fund's admin |
+
+  Replies never name anyone or show financial data. An admin can still type the Bale id on the person's page,
+  which is also how a bot admin who is a lender gets linked, since their `/start` opens the admin menu.
+- **Reminders skipped before the link** are released on the next scheduler pass if the rule that made them would
+  still queue them today, with today's amount. Scheduled reminders keep their usual window (and are dropped if
+  paid). "Payout sent" and "deferred" messages are released for 7 days, unless the payout was reversed or the
+  schedule was changed again. Anything else is stale and stays skipped.
 
 ## 6. Architecture
 
@@ -247,8 +271,8 @@ For each Jalali month, from the current month through the next 12:
     the web panel. `/whoami` shows a user their Bale id.
   - Applicants are told about every status change, whichever path made it: `LoanRequest.notified_status`
     records the last status sent, and the bot loop sends the difference.
-- **Safir** (the Bale bulk-messaging API, as used in `Bale-Message-Sender`) sends reminders by phone number
-  to people who never started the bot.
+- **Safir** (the Bale bulk-messaging API, as used in `Bale-Message-Sender`) can send reminders by phone number
+  to people who never started the bot. Deferred (§5.5): built but left unconfigured.
 - **Scheduler:** `manage.py run_scheduler`, a small loop container: queues due reminders and the daily
   digest, then delivers the outbox. `manage.py send_reminders` runs a single pass (for cron).
 - **Deploy:** Docker Compose (app, bot, scheduler, postgres), hosted inside Iran so the Bale APIs are
@@ -274,7 +298,8 @@ Transaction(fund_account, direction, amount, occurred_at, balance_after, raw_sms
 Allocation(transaction, agreement, amount)
 Adjustment(kind[write_off|to_donation], agreement, amount, reason, by)
 LoanRequest(person, requested_amount, purpose, description, repayment_choice, status,
-            approved_amount, agreement?)
+            approved_amount, agreement?, queue_position?)
+SurplusSnooze(until, created_by)                       # append-only; the latest row is in force
 Reminder(key (unique), person?, agreement?, template, text, channel, status, attempts, error, sent_at)
 MessageTemplate(key, text)                             # overrides a default reminder wording
 ```
@@ -306,13 +331,16 @@ Status: ✅ done · 🟡 partly done · ⬜ not started
 6. ✅ **Bale bot:** borrower application, status updates, and admin flows (the three buttons, approval
    actions, daily digest). `manage.py send_digest` sends the digest by hand; the scheduler sends it daily.
 7. 🟡 **Reminders:** bot plus Safir, templates, logging, scheduler. Built; the Safir client follows the
-   `Bale-Message-Sender` pattern but has not been run against the live API (access pending, §9).
+   `Bale-Message-Sender` pattern but has not been run against the live API (deferred, §9).
+   - ✅ **7b. Bot linking and leftovers:** registering a number in the bot and releasing reminders skipped before
+     the link (§5.5), the lender onboarding message (§4.1), snoozing the surplus alert and far-off dates for
+     subordinated lenders (§4.3), custom schedules (§3), manual ordering of the approval queue (§5.1).
 8. 🟡 **Bulk-transfer export** in the payout bank's format (Stage A).
 9. ⬜ **Bale wallet invoices** (Stage B), once §7 is verified.
 
-Still missing from the partly-done phases: a live test of Safir sending (7), and the payout bank's real
-file format (8; a placeholder CSV is exported until then, listing lender payouts and approved loans waiting
-to be paid). Not built: an automatic onboarding message to new lenders (§4.1); it is given by hand for now.
+Still missing from the partly-done phases: a live test of Safir sending (7; deferred by the owner), and the
+payout bank's real file format (8; a placeholder CSV is exported until then, listing lender payouts and
+approved loans waiting to be paid).
 
 ## 9. Still open
 
@@ -321,6 +349,6 @@ to be paid). Not built: an automatic onboarding message to new lenders (§4.1); 
       writes a generic placeholder CSV (`core/bulk_transfer.py`) that will be swapped for the bank's format.*
 - [x] Month-offset example in §3 confirmed (disbursed 1405/07/10 → first installment 1405/08/30).
 - [x] Bale bot token: received (@dastbedastbot), kept in `.env` only.
-- [ ] Safir access, for Phase 7.
+- [ ] Safir access, for Phase 7. **Deferred by the owner on 2026-12-23:** for now people are assumed to use the bot.
 - [ ] Hosting: probably ArvanCloud, not final.
 - [ ] Bale wallet questions from §7-B, sent to Bale support.
