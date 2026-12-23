@@ -1,6 +1,9 @@
 """Reminder delivery, the scheduler pass, the Safir client, and the bot's payout list."""
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from dastbedast.bot import admin_flow, outbox
 from dastbedast.bot.bale import BaleError
@@ -13,6 +16,19 @@ from tests.fund.conftest import M
 from tests.fund.test_services import deposit, loan
 
 from .conftest import ADMIN_ID, APPLICANT_ID, callback, jat, message
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Set the time: ``clock(hours)`` after 09:00 on 1405/08/01."""
+
+    def to(hours):
+        now = jat(1405, 8, 1, 9) + timedelta(hours=hours)
+        monkeypatch.setattr(timezone, "now", lambda: now)
+
+    to(0)
+    return to
+
 
 PHONE = "+989120000000"  # made-up
 
@@ -63,7 +79,7 @@ def test_safir_is_the_fallback_by_phone(api, db, borrower, lender):
     assert set(Reminder.objects.values_list("channel", flat=True)) == {"safir"}
 
 
-def test_no_channel_is_logged_and_failures_retry_up_to_a_limit(api, db, borrower, lender):
+def test_no_channel_is_logged_and_failures_retry_up_to_a_limit(api, db, borrower, lender, clock):
     queue(borrower, "k1")  # no bot, no phone
     lender.phone = PHONE
     lender.save()
@@ -74,10 +90,70 @@ def test_no_channel_is_logged_and_failures_retry_up_to_a_limit(api, db, borrower
     Reminder.objects.all().delete()
     queue(lender, "k3")
     down = FakeSafir(fail=True)
-    for _ in range(outbox.MAX_ATTEMPTS + 2):
+    for step in range(12 * 48):  # a pass every five minutes for two days
+        clock(step / 12)
         outbox.deliver(api, down)
     failed = Reminder.objects.get()
-    assert (failed.status, failed.attempts, failed.error) == ("failed", outbox.MAX_ATTEMPTS, "safir 500")
+    assert (failed.status, failed.attempts, failed.error) == ("failed", rules.MAX_ATTEMPTS, "safir 500")
+
+
+class Outage:
+    """Bale is down (or refuses the chat) until ``fixed``; counts attempts."""
+
+    def __init__(self, api, monkeypatch):
+        self.fixed, self.attempts, real = False, 0, api.call
+
+        def call(method, **params):
+            self.attempts += 1
+            if not self.fixed:
+                raise BaleError(method, 502, "down")
+            return real(method, **params)
+
+        monkeypatch.setattr(api, "call", call)
+
+
+def test_a_reminder_survives_an_outage_of_hours(api, db, borrower, clock, monkeypatch):
+    borrower.bale_user_id = APPLICANT_ID
+    borrower.save()
+    outage = Outage(api, monkeypatch)
+    queue(borrower)
+    for step in range(12 * 5):
+        clock(step / 12)
+        outbox.deliver(api, None)
+    assert 2 <= outage.attempts < rules.MAX_ATTEMPTS  # spaced out, with something left
+    outage.fixed = True
+    for step in range(12 * 5, 12 * 23):
+        clock(step / 12)
+        outbox.deliver(api, None)
+    assert Reminder.objects.get().status == "sent" and len(api.sent(APPLICANT_ID)) == 1
+
+
+def test_lender_welcome_retries_daily_until_sent(api, opened, lender, superuser, clock, monkeypatch):
+    lender.bale_user_id = APPLICANT_ID + 5  # mistyped by an admin
+    lender.save()
+    deposit(opened, lender, 6 * M, jat(1405, 7, 10), superuser)
+    outage = Outage(api, monkeypatch)
+
+    def day(n):
+        """Passes every five minutes in the sending hours of day ``n``; returns how many attempts they made."""
+        before = outage.attempts
+        for step in range(12 * 12):
+            clock(24 * n + step / 12)
+            reminders.generate()
+            outbox.deliver(api, None)
+        return outage.attempts - before
+
+    day(0)
+    assert [day(n) for n in (2, 3, 4, 5)] == [1, 1, 1, 1]
+    lender.muted = True
+    lender.save()
+    assert day(6) == 0
+    lender.muted, lender.bale_user_id = False, APPLICANT_ID
+    lender.save()
+    outage.fixed = True
+    assert day(8) == 1 and day(9) == 0
+    assert Reminder.objects.get(template=rules.LENDER_WELCOME).status == "sent"
+    assert len(api.sent(APPLICANT_ID)) == 1
 
 
 def test_follow_up_and_digest_go_to_admins_once_a_day(api, bot_admin, opened, borrower, superuser, monkeypatch):

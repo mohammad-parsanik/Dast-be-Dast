@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
+from dastbedast.core import reminders as rules
 from dastbedast.fund.models import Reminder
 
 from . import digest, ui
@@ -18,8 +18,6 @@ from .safir import PhoneSender, SafirClient, SafirError
 
 log = logging.getLogger(__name__)
 
-MAX_ATTEMPTS = 3
-RETRY_WINDOW = timedelta(days=1)  # a reminder that could not be sent within a day is stale: leave it failed
 S = Reminder.Status
 
 
@@ -76,18 +74,20 @@ def send_one(reminder: Reminder, api: BotApi, safir: PhoneSender | None) -> None
     reminder.channel = channel
     reminder.error = error
     if not error:
-        reminder.status, reminder.sent_at = S.SENT, timezone.now()
+        reminder.status, reminder.sent_at, reminder.next_attempt_at = S.SENT, timezone.now(), None
     else:
+        now = timezone.now()
         reminder.status = S.FAILED if routed else S.SKIPPED
+        reminder.next_attempt_at = now + rules.retry_delay(reminder.attempts, now - reminder.created_at)
     reminder.save()
 
 
 def deliver(api: BotApi, safir: PhoneSender | None) -> tuple[int, int]:
-    """Send everything queued, and retry recent failures. Returns (sent, not sent)."""
-    recent = timezone.now() - RETRY_WINDOW
-    pending = Reminder.objects.filter(
-        Q(status=S.QUEUED) | Q(status=S.FAILED, attempts__lt=MAX_ATTEMPTS, created_at__gte=recent)
-    ).select_related("person")
+    """Send everything queued, and retry recent failures when their wait is over. Returns (sent, not sent)."""
+    now = timezone.now()
+    retry = Q(status=S.FAILED, attempts__lt=rules.MAX_ATTEMPTS, created_at__gte=now - rules.RETRY_WINDOW)
+    rested = Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
+    pending = Reminder.objects.filter(Q(status=S.QUEUED) | (retry & rested)).select_related("person")
     sent = failed = 0
     for reminder in pending.order_by("created_at"):
         send_one(reminder, api, safir)

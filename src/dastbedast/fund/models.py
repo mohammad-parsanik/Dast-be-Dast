@@ -497,6 +497,7 @@ class Reminder(models.Model):
     status = models.CharField("وضعیت", max_length=10, choices=Status.choices, default=Status.QUEUED)
     attempts = models.PositiveSmallIntegerField("تلاش", default=0)
     error = models.CharField("خطا", max_length=100, blank=True)
+    next_attempt_at = models.DateTimeField("تلاش بعدی", null=True, blank=True)  # set when an attempt failed
     created_by = models.ForeignKey(
         User, verbose_name="به درخواست", null=True, on_delete=models.PROTECT, related_name="+"
     )

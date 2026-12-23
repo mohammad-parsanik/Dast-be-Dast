@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import jdatetime
 
@@ -23,6 +23,12 @@ LENDER_WELCOME = "lender_welcome"
 LEAD_DAYS = 3  # borrower is reminded this many days before the due date
 GRACE_DAYS = 3  # ...and this many days after it, the operators get a follow-up task
 PLEDGE_WINDOW_DAYS = 5  # sponsors are reminded in the first days of the Jalali month
+
+# After a failed attempt, wait this long before the next one: a short outage must not use them all up.
+RETRY_DELAYS = (timedelta(minutes=10), timedelta(hours=1), timedelta(hours=3), timedelta(hours=6))
+MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
+RETRY_WINDOW = timedelta(days=1)  # a reminder that could not be sent within a day is stale: leave it failed
+KEEP_TRYING = frozenset({LENDER_WELCOME})  # never stale: once the window is over, retried daily until sent
 
 LABELS = {
     DUE_SOON: "قسط: ۳ روز مانده به سررسید",
@@ -75,6 +81,17 @@ class Notice:
     template: str
     due_date: date
     amount: int
+
+
+def retry_delay(attempts: int, age: timedelta) -> timedelta:
+    """How long to wait after the ``attempts``-th failure of a message queued ``age`` ago."""
+    if attempts <= len(RETRY_DELAYS) and age < RETRY_WINDOW:
+        return RETRY_DELAYS[max(attempts, 1) - 1]
+    return RETRY_WINDOW
+
+
+def gave_up(attempts: int, age: timedelta) -> bool:
+    return attempts >= MAX_ATTEMPTS or age > RETRY_WINDOW
 
 
 def installment_notices(plan: Sequence[Planned], paid_total: int, today: date) -> list[Notice]:

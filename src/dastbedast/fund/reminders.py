@@ -43,7 +43,8 @@ def queue(
     """Queue one message unless it was queued before. Muted people only skip messages addressed to them.
 
     A message that was skipped for lack of a channel is released, with fresh wording, if the person is now
-    linked to the bot; callers only ask for messages that are still relevant.
+    linked to the bot; callers only ask for messages that are still relevant. A failed message in
+    ``rules.KEEP_TRYING`` whose normal retries are used up is queued for one more attempt a day.
     """
     to_admins = template == rules.FOLLOW_UP
     if person.muted and not to_admins:
@@ -53,8 +54,18 @@ def queue(
     if existing is not None:
         if person.bale_user_id is None:
             return None
+        now = timezone.now()
+        if (
+            existing.status == Reminder.Status.FAILED
+            and template in rules.KEEP_TRYING
+            and rules.gave_up(existing.attempts, now - existing.created_at)
+            and (existing.next_attempt_at is None or existing.next_attempt_at <= now)
+        ):
+            existing.status, existing.text = Reminder.Status.QUEUED, text
+            existing.save(update_fields=["status", "text"])
+            return existing
         released = Reminder.objects.filter(pk=existing.pk, status=Reminder.Status.SKIPPED).update(
-            status=Reminder.Status.QUEUED, text=text, attempts=0, error="", created_at=timezone.now()
+            status=Reminder.Status.QUEUED, text=text, attempts=0, error="", created_at=now, next_attempt_at=None
         )
         if not released:
             return None

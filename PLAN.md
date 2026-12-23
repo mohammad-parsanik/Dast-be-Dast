@@ -229,6 +229,9 @@ For each Jalali month, from the current month through the next 12:
   «پیام واریز شد» action on a payout.
 - Delivery: the bot if the person started it, otherwise (or if the bot send fails) Safir by phone; with
   neither, the reminder is logged as having no channel. Nothing is sent outside the configured hours.
+- A failed send is retried up to four more times within a day, after waits of 10 minutes, 1, 3 and 6 hours, so a
+  short outage loses nothing. After a day it is stale and stays failed. The lender onboarding message never goes
+  stale: it is then tried once a day until it is sent.
 - **For now people are assumed to use the bot** (owner's decision, 2026-12-23). Safir is for later: its code stays
   and is simply left unconfigured.
 - **Linking people to the bot.** `/start` offers non-admins two choices: apply for a loan, or register their
@@ -300,7 +303,8 @@ Adjustment(kind[write_off|to_donation], agreement, amount, reason, by)
 LoanRequest(person, requested_amount, purpose, description, repayment_choice, status,
             approved_amount, agreement?, queue_position?)
 SurplusSnooze(until, created_by)                       # append-only; the latest row is in force
-Reminder(key (unique), person?, agreement?, template, text, channel, status, attempts, error, sent_at)
+Reminder(key (unique), person?, agreement?, template, text, channel, status, attempts, error,
+         next_attempt_at, sent_at)
 MessageTemplate(key, text)                             # overrides a default reminder wording
 ```
 
