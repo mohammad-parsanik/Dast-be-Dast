@@ -543,6 +543,14 @@ def active_agreements(kind: str) -> list[Agreement]:
     return list(Agreement.objects.filter(kind=kind, status=Agreement.Status.ACTIVE).select_related("person"))
 
 
+def _deposited_at(agreement: Agreement) -> datetime:
+    deposits = agreement.funding_transactions.filter(
+        kind=K.DEPOSIT, status=CONFIRMED, reverses__isnull=True, reversal__isnull=True
+    )
+    tx = deposits.order_by("-occurred_at").first()
+    return tx.occurred_at if tx else agreement.created_at
+
+
 def surplus() -> fc.SurplusAlert | None:
     """PLAN §4.3: only today's cash counts, never what borrowers still owe."""
     regular_remaining = 0
@@ -552,6 +560,7 @@ def surplus() -> fc.SurplusAlert | None:
             subordinated.append(fc.Subordinated(a, a.opened_on or date.min, outstanding(a)))
         else:
             regular_remaining += outstanding(a)
+    subordinated.sort(key=lambda s: (_deposited_at(s.key), s.key.pk))  # type: ignore[arg-type,attr-defined]
     return fc.surplus_alert(cash_on_hand(), pending_disbursements(), regular_remaining, subordinated)
 
 

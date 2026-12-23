@@ -207,6 +207,21 @@ def test_surplus_uses_cash_only(opened, operator, lender, borrower):
     assert services.surplus() is None
 
 
+def test_surplus_lists_same_day_lenders_in_deposit_order(opened, operator, lender):
+    def sub(hour):
+        return deposit(opened, lender, M, jat(1405, 7, 2, hour), operator, subordinated=True)
+
+    nine, also_nine, eight = sub(9), sub(9), sub(8)  # recorded in this order
+    assert [s.key for s in services.surplus().fitting] == [eight, nine, also_nine]
+    # A deposit that was reversed and recorded again counts from the new record.
+    services.reverse(Transaction.objects.get(agreement=eight), "wrong time", operator)
+    tx = Transaction.objects.create(
+        fund_account=opened, kind="deposit", amount=M, occurred_at=jat(1405, 7, 2, 10), person=lender, agreement=eight
+    )
+    services.confirm(tx, operator)
+    assert [s.key for s in services.surplus().fitting] == [nine, also_nine, eight]
+
+
 def test_sms_duplicate_rejected(opened, operator):
     from dastbedast.core.sms import parse_sms
 

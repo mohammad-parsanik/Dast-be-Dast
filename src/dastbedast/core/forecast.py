@@ -142,7 +142,7 @@ def surplus_alert(
 
     ``available = cash − pending disbursements − every remaining regular lender payout``. Borrower
     balances are deliberately ignored: they will cover lenders eventually, not now. Lenders are taken in
-    deposit order; the list stops at the first one who does not fit.
+    deposit order (those of the same day in the order given); the list stops at the first one who does not fit.
     """
     available = cash - pending_disbursements - regular_remaining
     fitting = []

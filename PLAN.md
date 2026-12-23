@@ -106,7 +106,7 @@ available = cash − approved-but-not-yet-disbursed loans − all remaining regu
 alert when available ≥ the balance of the first subordinated lender in line
 ```
 
-- Subordinated lenders are considered in the order they deposited. The alert lists every lender, in that
+- Subordinated lenders are considered in the order they deposited (same day: by time, then by record number). The alert lists every lender, in that
   order, whose balance fits in `available` cumulatively; it stops at the first one who does not fit.
 - The admin then chooses one of:
   - (a) repay them (a schedule is generated),
