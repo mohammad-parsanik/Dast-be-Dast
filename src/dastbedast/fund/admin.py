@@ -35,6 +35,7 @@ from .models import (
     Person,
     Reminder,
     ScheduleVersion,
+    SurplusSnooze,
     Transaction,
 )
 
@@ -302,6 +303,17 @@ class AdjustmentAdmin(ReadOnlyAdmin):
     @admin.display(description="مبلغ")
     def amount_t(self, obj: Adjustment) -> str:
         return tomans(obj.amount)
+
+
+@admin.register(SurplusSnooze)
+class SurplusSnoozeAdmin(ReadOnlyAdmin):
+    """History of the dashboard's snooze button."""
+
+    list_display = ("until_j", "created_by", "created_at")
+
+    @admin.display(description="تا تاریخ", ordering="until")
+    def until_j(self, obj: SurplusSnooze) -> str:
+        return jdate(obj.until)
 
 
 # --- transactions -------------------------------------------------------------------------------------
@@ -600,7 +612,7 @@ def dashboard_view(request: HttpRequest) -> HttpResponse:
     forecast = services.monthly_forecast(on, horizon=settings.FUND_FORECAST_HORIZON, margin=settings.FUND_SAFETY_MARGIN)
     month = JMonth.of(on)
     payouts = services.lender_payouts(month)
-    alert = services.surplus()
+    alert, snoozed_until = services.surplus(), services.surplus_snoozed_until(on)
     actions = {sch.Standing.FOLLOW_UP: "پیام یا تماس", sch.Standing.REVIEW: "بررسی دستی"}
     context = {
         **admin.site.each_context(request),
@@ -613,6 +625,8 @@ def dashboard_view(request: HttpRequest) -> HttpResponse:
         },
         "ledger_matches": cash == buckets.cash and buckets.balanced,
         "surplus": alert,
+        "surplus_snoozed_until": jdate(snoozed_until) if snoozed_until else "",
+        "can_snooze": request.user.has_perm("fund.add_surplussnooze"),
         "surplus_available": tomans(alert.available) if alert else "",
         "surplus_rows": [
             {"pk": s.key.pk, "label": str(s.key.person), "amount": tomans(s.balance)}  # type: ignore[attr-defined]

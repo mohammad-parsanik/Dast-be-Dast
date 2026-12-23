@@ -16,12 +16,27 @@
   <p>پیش‌نویس‌های منتظر تأیید: <a href="{% url 'admin:fund_transaction_changelist' %}?status__exact=draft">{{ drafts }}</a></p>
 </div>
 
-{% if surplus %}
+{% if surplus and surplus_snoozed_until %}
+<div class="module">
+  <h2>هشدار مازاد</h2>
+  <form method="post" action="{% url 'fund_surplus_snooze' %}">{% csrf_token %}
+    <p>این هشدار تا {{ surplus_snoozed_until }} به تعویق افتاده است.
+      {% if can_snooze %}<button type="submit" name="do" value="end" class="button">دوباره نشان بده</button>{% endif %}</p>
+  </form>
+</div>
+{% elif surplus %}
 <div class="module">
   <h2>هشدار مازاد: امکان بازپرداخت وام‌دهندگان «آخر از همه»</h2>
   <p>نقد آزاد پس از همه تعهدات دیگر: {{ surplus_available }}</p>
   <ul>{% for s in surplus_rows %}<li><a href="{% url 'admin:fund_agreement_change' s.pk %}">{{ s.label }}</a> — {{ s.amount }}</li>{% endfor %}</ul>
-  <p>برای هر کدام: جدول بازپرداخت بسازید، یا ادامه دهید، یا تاریخ دور توافق کنید.</p>
+  <p>برای هر کدام: جدول بازپرداخت بسازید، یا یک تاریخ دور توافق کنید (هر دو از «تغییر جدول» در صفحه قرارداد)؛ یا به وام دادن ادامه دهید و هشدار را عقب بیندازید.</p>
+  {% if can_snooze %}
+  <form method="post" action="{% url 'fund_surplus_snooze' %}">{% csrf_token %}
+    <label for="snooze-until">تا این تاریخ نشان نده:</label>
+    <input type="text" name="until" id="snooze-until" dir="ltr" placeholder="1405/12/29" required>
+    <button type="submit" class="button">تعویق هشدار</button>
+  </form>
+  {% endif %}
 </div>
 {% endif %}
 

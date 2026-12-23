@@ -57,7 +57,7 @@ def build(on: date | None = None) -> str:
     forecast = services.monthly_forecast(on, horizon=settings.FUND_FORECAST_HORIZON, margin=settings.FUND_SAFETY_MARGIN)
     if forecast.shortfall_months:
         alerts.append("کمبود نقدینگی در ماه‌های: " + "، ".join(str(m) for m in forecast.shortfall_months))
-    surplus = services.surplus()
+    surplus = None if services.surplus_snoozed_until(on) else services.surplus()
     if surplus:
         names = "، ".join(str(s.key.person) for s in surplus.fitting)  # type: ignore[attr-defined]
         alerts.append(f"مازاد: امکان بازپرداخت وام‌دهندگان «آخر از همه»: {names}")

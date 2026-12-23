@@ -32,6 +32,7 @@ from .models import (
     LoanRequest,
     Person,
     ScheduleVersion,
+    SurplusSnooze,
     Transaction,
 )
 
@@ -485,6 +486,24 @@ def surplus() -> fc.SurplusAlert | None:
         else:
             regular_remaining += outstanding(a)
     return fc.surplus_alert(cash_on_hand(), pending_disbursements(), regular_remaining, subordinated)
+
+
+def surplus_snoozed_until(on: date | None = None) -> date | None:
+    """The day the surplus alert comes back, or ``None`` when it is not snoozed."""
+    latest = SurplusSnooze.objects.first()
+    return latest.until if latest is not None and latest.until > (on or today()) else None
+
+
+def snooze_surplus(until: date, user: UserLike | None) -> SurplusSnooze:
+    """Keep lending and hide the surplus alert until ``until`` (PLAN §4.3b). Changes nothing about money."""
+    if until <= today():
+        raise ServiceError("تاریخ باید بعد از امروز باشد.")
+    return SurplusSnooze.objects.create(until=until, created_by=_user(user))
+
+
+def end_surplus_snooze(user: UserLike | None) -> None:
+    if surplus_snoozed_until() is not None:
+        SurplusSnooze.objects.create(until=today(), created_by=_user(user))
 
 
 @dataclass

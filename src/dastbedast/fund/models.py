@@ -381,6 +381,25 @@ class Adjustment(models.Model):
         return f"{self.get_kind_display()} {self.amount:,}"
 
 
+class SurplusSnooze(models.Model):
+    """The admins chose to keep lending and hide the surplus alert until a date (PLAN §4.3b).
+
+    Rows are only added, never edited: the latest one is in force, the rest are the history.
+    """
+
+    until = JalaliDateField("تا تاریخ", help_text="هشدار از این روز دوباره نشان داده می‌شود.")
+    created_by = models.ForeignKey(User, verbose_name="ثبت‌کننده", null=True, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField("زمان ثبت", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "تعویق هشدار مازاد"
+        verbose_name_plural = "تعویق‌های هشدار مازاد"
+        ordering = ["-pk"]
+
+    def __str__(self) -> str:
+        return str(self.until)
+
+
 class LoanRequest(models.Model):
     class Purpose(models.TextChoices):
         MEDICAL = "medical", "درمان"

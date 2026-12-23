@@ -1,4 +1,4 @@
-"""Custom back-office pages on top of the admin: the payout tick-list and the deferral tool."""
+"""Custom back-office pages on top of the admin: payout tick-list, deferral tool, surplus-alert snooze."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from dastbedast.core import ledger
 from dastbedast.core.identity import mask_iban
@@ -19,7 +20,7 @@ from dastbedast.core.jalali import JMonth
 from dastbedast.core.money import format_tomans
 
 from . import reminders, services
-from .forms import JalaliDateTimeFormField
+from .forms import JalaliDateFormField, JalaliDateTimeFormField
 from .models import FundAccount
 
 
@@ -85,6 +86,31 @@ def payouts_view(request: HttpRequest) -> HttpResponse:
         "picked": request.POST.getlist("row"),
     }
     return render(request, "fund/payouts.html", context)
+
+
+class SnoozeForm(forms.Form):
+    until = JalaliDateFormField(label="تا تاریخ")
+
+
+@require_POST
+def surplus_snooze_view(request: HttpRequest) -> HttpResponse:
+    """§4.3(b): hide the surplus alert until a date, or («do=end») show it again now."""
+    if not request.user.has_perm("fund.add_surplussnooze"):
+        raise PermissionDenied
+    form = SnoozeForm(request.POST)
+    if request.POST.get("do") == "end":
+        services.end_surplus_snooze(request.user)
+        messages.success(request, "هشدار مازاد دوباره فعال شد.")
+    elif not form.is_valid():
+        messages.error(request, "تاریخ را به شکل ۱۴۰۵/۰۷/۱۰ وارد کنید.")
+    else:
+        try:
+            services.snooze_surplus(form.cleaned_data["until"], request.user)
+        except services.ServiceError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, "هشدار مازاد تا آن تاریخ نشان داده نمی‌شود.")
+    return HttpResponseRedirect(reverse("fund_dashboard"))
 
 
 class DeferralForm(forms.Form):
