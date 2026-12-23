@@ -8,7 +8,7 @@ from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
-from django.db.models import QuerySet
+from django.db.models import Case, F, QuerySet, Value, When
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import path, reverse
@@ -567,12 +567,68 @@ class TransactionAdmin(SimpleHistoryAdmin):
 
 @admin.register(LoanRequest)
 class LoanRequestAdmin(SimpleHistoryAdmin):
-    list_display = ("id", "person", "requested_t", "approved_t", "purpose", "repayment_choice", "status", "created")
+    list_display = (
+        "id",
+        "place",
+        "person",
+        "requested_t",
+        "approved_t",
+        "purpose",
+        "repayment_choice",
+        "status",
+        "created",
+    )
     list_filter = ("status", "purpose")
     search_fields = ("person__name",)
     autocomplete_fields = ("person",)
     readonly_fields = ("agreement",)
-    actions = ["mark_contacting", "approve_referrer", "approve", "reject"]
+    actions = [
+        "mark_contacting",
+        "approve_referrer",
+        "approve",
+        "reject",
+        "move_first",
+        "move_up",
+        "move_down",
+        "move_last",
+    ]
+
+    def get_ordering(self, request: HttpRequest) -> Any:
+        """The approval queue in its manual order, then everything already decided, newest first."""
+        waiting = When(status__in=LoanRequest.IN_QUEUE, then=Value(0))
+        position = When(status__in=LoanRequest.IN_QUEUE, then=F("queue_position"))
+        arrival = When(status__in=LoanRequest.IN_QUEUE, then=F("created_at"))
+        return [
+            Case(waiting, default=Value(1)).asc(),
+            Case(position).asc(nulls_last=True),
+            Case(arrival).asc(nulls_last=True),
+            "-created_at",
+        ]
+
+    @admin.display(description="صف")
+    def place(self, obj: LoanRequest) -> str:
+        pks = list(services.loan_queue().values_list("pk", flat=True))
+        return str(pks.index(obj.pk) + 1) if obj.pk in pks else "—"
+
+    def _move(self, request: HttpRequest, queryset: QuerySet[LoanRequest], to: Any) -> None:
+        if run_service(request, services.move_requests, list(queryset), to, request.user):
+            messages.success(request, "ترتیب صف تغییر کرد.")
+
+    @admin.action(description="صف: انتقال به ابتدا", permissions=["change"])
+    def move_first(self, request: HttpRequest, queryset: QuerySet[LoanRequest]) -> None:
+        self._move(request, queryset, "first")
+
+    @admin.action(description="صف: یک پله بالاتر", permissions=["change"])
+    def move_up(self, request: HttpRequest, queryset: QuerySet[LoanRequest]) -> None:
+        self._move(request, queryset, "up")
+
+    @admin.action(description="صف: یک پله پایین‌تر", permissions=["change"])
+    def move_down(self, request: HttpRequest, queryset: QuerySet[LoanRequest]) -> None:
+        self._move(request, queryset, "down")
+
+    @admin.action(description="صف: انتقال به انتها", permissions=["change"])
+    def move_last(self, request: HttpRequest, queryset: QuerySet[LoanRequest]) -> None:
+        self._move(request, queryset, "last")
 
     @admin.display(description="درخواستی")
     def requested_t(self, obj: LoanRequest) -> str:

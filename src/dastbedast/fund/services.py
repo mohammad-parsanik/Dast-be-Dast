@@ -9,10 +9,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from typing import Literal
 
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
 from django.db import transaction as db_transaction
-from django.db.models import Q, Sum
+from django.db.models import F, Q, QuerySet, Sum
 from django.utils import timezone
 
 from dastbedast.core import forecast as fc
@@ -226,6 +227,44 @@ def approve_loan(request: LoanRequest, amount: int | None, user: UserLike | None
     request.status = LoanRequest.Status.APPROVED
     request.save(update_fields=["approved_amount", "agreement", "status"])
     return agreement
+
+
+def loan_queue() -> QuerySet[LoanRequest]:
+    """Requests waiting for a decision, in the order the admins gave them (PLAN §5.1)."""
+    return LoanRequest.objects.filter(status__in=LoanRequest.IN_QUEUE).order_by(
+        F("queue_position").asc(nulls_last=True), "created_at", "pk"
+    )
+
+
+@db_transaction.atomic
+def move_requests(
+    requests: Sequence[LoanRequest], to: Literal["up", "down", "first", "last"], user: UserLike | None
+) -> bool:
+    """Reorder the approval queue. Several requests move together and keep their own order.
+
+    Returns False when they are already there.
+    """
+    before = list(loan_queue().select_for_update())
+    picked = {r.pk for r in requests}
+    if not picked or not picked <= {r.pk for r in before}:
+        raise ServiceError("این درخواست در صف بررسی نیست.")
+    queue = before.copy()
+    if to in ("first", "last"):
+        queue.sort(key=lambda r: (r.pk in picked) == (to == "last"))
+    else:
+        steps = range(1, len(queue)) if to == "up" else range(len(queue) - 2, -1, -1)
+        for i in steps:
+            j = i - 1 if to == "up" else i + 1
+            if queue[i].pk in picked and queue[j].pk not in picked:
+                queue[i], queue[j] = queue[j], queue[i]
+    if queue == before:
+        return False
+    for position, r in enumerate(queue, start=1):
+        if r.queue_position != position:
+            r.queue_position = position
+            r._history_user = _user(user)
+            r.save(update_fields=["queue_position"])
+    return True
 
 
 # --- transactions ------------------------------------------------------------------------------------

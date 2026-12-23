@@ -194,6 +194,27 @@ def test_reject_needs_second_tap(bot, api, bot_admin):
     assert LoanRequest.objects.get().status == "rejected"
 
 
+def test_admin_reorders_the_request_list(bot, api, bot_admin, borrower, operator):
+    first, second = (LoanRequest.objects.create(person=borrower, requested_amount=M, purpose="rent") for _ in "ab")
+    approved = LoanRequest.objects.create(person=borrower, requested_amount=M, purpose="rent", status="approved")
+
+    def listed():
+        api.calls.clear()
+        bot.handle(message(ADMIN_ID, admin_flow.REQUESTS))
+        return [int(p["text"].split("#")[1].split()[0]) for p in api.sent(ADMIN_ID)]
+
+    assert listed() == [first.pk, second.pk, approved.pk]
+    bot.handle(callback(ADMIN_ID, f"rq:u:{second.pk}"))
+    assert "صف: 1 از 2" in api.last_text(ADMIN_ID) and f"rq:d:{second.pk}" in api.buttons(ADMIN_ID)
+    assert listed() == [second.pk, first.pk, approved.pk]
+    bot.handle(callback(ADMIN_ID, f"rq:f:{second.pk}"))  # already first
+    assert "سر صف" in api.last_text(ADMIN_ID)
+    bot.handle(callback(ADMIN_ID, f"rq:u:{approved.pk}"))
+    assert "در صف بررسی نیست" in api.last_text(ADMIN_ID)
+    bot.handle(callback(APPLICANT_ID, f"rq:f:{first.pk}"))  # not an admin
+    assert listed() == [second.pk, first.pk, approved.pk]
+
+
 def test_digest(bot, api, bot_admin, opened, borrower, superuser):
     loan(opened, borrower, 30 * M, jat(1405, 7, 10), superuser)
     text = digest.build()

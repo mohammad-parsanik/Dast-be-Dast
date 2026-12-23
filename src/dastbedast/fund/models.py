@@ -421,6 +421,9 @@ class LoanRequest(models.Model):
         REJECTED = "rejected", "ردشده"
         WITHDRAWN = "withdrawn", "انصراف"
 
+    # Waiting for a decision: these make up the manually ordered approval queue (PLAN §5.1).
+    IN_QUEUE = (Status.NEW, Status.CONTACTING, Status.REFERRER_APPROVED)
+
     person = models.ForeignKey(Person, verbose_name="متقاضی", on_delete=models.PROTECT, related_name="loan_requests")
     requested_amount = MoneyField("مبلغ درخواستی")
     purpose = models.CharField("مصرف", max_length=10, choices=Purpose.choices)
@@ -437,6 +440,9 @@ class LoanRequest(models.Model):
         Agreement, null=True, blank=True, on_delete=models.PROTECT, related_name="loan_request", editable=False
     )
     notes = models.TextField("یادداشت", blank=True)
+    # Set when an admin reorders the queue (``services.move_requests``); empty means after the ordered ones,
+    # by arrival.
+    queue_position = models.PositiveIntegerField("جایگاه در صف", null=True, blank=True, editable=False)
     # The last status the applicant was told about in the bot; the bot sends a message when it differs.
     notified_status = models.CharField(max_length=20, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)

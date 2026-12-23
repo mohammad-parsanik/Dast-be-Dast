@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction as db_transaction
@@ -59,6 +59,7 @@ KIND_LABELS = {k: v for pairs in KINDS.values() for k, v in pairs} | {"installme
 NEEDS_PERSON = {"installment", "deposit", "subdeposit", "pledge", "payout"}
 OPTIONAL_PERSON = {"donation"}
 CANCEL_ROW = [("✘ انصراف", "x")]
+MOVES: dict[str, Literal["up", "down", "first"]] = {"u": "up", "d": "down", "f": "first"}
 
 
 def menu(text: str) -> Reply:
@@ -455,12 +456,10 @@ class AdminChat:
         if not self.can("fund.view_loanrequest"):
             self.say("اجازه دیدن درخواست‌ها را ندارید.")
             return
-        open_statuses = [S.NEW, S.CONTACTING, S.REFERRER_APPROVED, S.APPROVED]
-        requests = list(
-            LoanRequest.objects.filter(status__in=open_statuses)
-            .select_related("person", "bank_account")
-            .order_by("created_at")[:15]
-        )
+        related = ("person", "bank_account")
+        waiting = services.loan_queue().select_related(*related)
+        approved = LoanRequest.objects.filter(status=S.APPROVED).select_related(*related).order_by("created_at")
+        requests = [*waiting, *approved][:15]
         if not requests:
             self.say("درخواست بازی نیست.")
             return
@@ -503,6 +502,9 @@ class AdminChat:
                 return
             elif action == "X":
                 services.reject_request(request)
+            elif action in MOVES and not services.move_requests([request], MOVES[action], self.user):
+                self.say("این درخواست همین حالا در همان سر صف است.")
+                return
         except services.ServiceError as exc:
             self.edit(message_id, f"{card}\n\n⚠ {exc}", request_buttons(request) or None)
             return
@@ -531,6 +533,9 @@ def request_card(r: LoanRequest) -> str:
         f"معرف: {referrer}" + (" ✔" if person.referrer_approved else ""),
         f"مبلغ درخواستی: {format_tomans(r.requested_amount)} تومان",
     ]
+    queue = list(services.loan_queue().values_list("pk", flat=True))
+    if r.pk in queue:
+        lines.insert(1, f"جایگاه در صف: {queue.index(r.pk) + 1} از {len(queue)}")
     if r.approved_amount:
         lines.append(f"مبلغ تأییدشده: {format_tomans(r.approved_amount)} تومان")
     lines.append(f"مصرف: {PURPOSES.get(r.purpose, r.purpose)} — {r.description}")
@@ -548,12 +553,13 @@ def request_card(r: LoanRequest) -> str:
 def request_buttons(r: LoanRequest) -> list[list[tuple[str, str]]]:
     pk = r.pk
     reject = ("✘ رد", f"rq:x:{pk}")
+    move = [("⏫ اول صف", f"rq:f:{pk}"), ("▲ بالاتر", f"rq:u:{pk}"), ("▼ پایین‌تر", f"rq:d:{pk}")]
     if r.status == S.NEW:
-        return [[("📞 در حال تماس", f"rq:c:{pk}"), ("✔ تأیید معرف", f"rq:r:{pk}")], [reject]]
+        return [[("📞 در حال تماس", f"rq:c:{pk}"), ("✔ تأیید معرف", f"rq:r:{pk}")], [reject], move]
     if r.status == S.CONTACTING:
-        return [[("✔ تأیید معرف", f"rq:r:{pk}")], [reject]]
+        return [[("✔ تأیید معرف", f"rq:r:{pk}")], [reject], move]
     if r.status == S.REFERRER_APPROVED:
-        return [[("✔ تأیید وام", f"rq:a:{pk}"), ("مبلغ دیگر", f"rq:m:{pk}")], [reject]]
+        return [[("✔ تأیید وام", f"rq:a:{pk}"), ("مبلغ دیگر", f"rq:m:{pk}")], [reject], move]
     return []
 
 
