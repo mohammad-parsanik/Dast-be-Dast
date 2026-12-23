@@ -8,7 +8,7 @@ from typing import Any
 from django.contrib.auth.models import AbstractBaseUser
 
 from dastbedast.core import bot_flow
-from dastbedast.core.bot_flow import Incoming, Reply
+from dastbedast.core.bot_flow import Incoming, Registration, Reply
 
 from . import admin_flow, applicant, linking, ui
 from .bale import BaleError, BotApi
@@ -99,9 +99,17 @@ class Bot:
                 return
             request = applicant.submit(out.submitted, user_id)
             session.reset()
+            if request is None:
+                ui.send(self.api, chat_id, bot_flow.registration_reply(Registration.CONFLICT))
+                return
             ui.send(self.api, chat_id, Reply(applicant.status_text(request), remove_keyboard=True))
             log.info("loan request %s submitted via bot", request.pk)
             admin_flow.notify_new_request(self.api, request)
+            return
+        answered_phone = session.flow == APPLY and session.step == "phone" and out.step == "referrer"
+        if answered_phone and linking.report_conflict(out.data["phone"], user_id):
+            session.reset()
+            ui.send(self.api, chat_id, bot_flow.registration_reply(Registration.CONFLICT))
             return
         if out.step:
             session.go(APPLY, out.step, out.data)

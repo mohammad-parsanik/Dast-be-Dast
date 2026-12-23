@@ -11,7 +11,7 @@ from dastbedast.bot.models import BotSession
 from dastbedast.core import bot_flow as bf
 from dastbedast.core import reminders as rules
 from dastbedast.fund import reminders, services
-from dastbedast.fund.models import Agreement, LoanRequest, Person, Reminder, Transaction
+from dastbedast.fund.models import Agreement, BankAccount, LoanRequest, Person, Reminder, Transaction
 from tests.fund.conftest import M
 from tests.fund.test_services import deposit, loan, pay
 
@@ -111,6 +111,83 @@ def test_admin_start_and_applicant_under_review_are_unchanged(bot, api, bot_admi
     apply(bot)
     bot.handle(message(APPLICANT_ID, "/start"))
     assert f"درخواست شماره {LoanRequest.objects.get().pk}" in api.last_text(APPLICANT_ID)
+
+
+# --- the same rule for loan applications ---------------------------------------------------------------
+
+
+def conflict(kind, known, borrower):
+    if kind == "person has another account":
+        known.bale_user_id = APPLICANT_ID + 1
+        known.save()
+    else:
+        borrower.bale_user_id = APPLICANT_ID
+        borrower.phone = "+989120000009" if kind == "account of someone else, number unknown" else None
+        borrower.save()
+        if kind == "account of someone else, number unknown":
+            known.phone = None
+            known.save()
+
+
+CONFLICTS = ["person has another account", "account of someone else", "account of someone else, number unknown"]
+
+
+def assert_refused(api, people_before):
+    assert api.last_text(APPLICANT_ID) == bf.registration_reply(R.CONFLICT).text
+    assert list(Person.objects.order_by("pk").values()) == people_before
+    assert not LoanRequest.objects.exists() and not BankAccount.objects.exists()
+    assert Reminder.objects.get().template == linking.LINK_CONFLICT
+    assert BotSession.objects.get(bale_user_id=APPLICANT_ID).flow == ""
+
+
+@pytest.mark.parametrize("kind", CONFLICTS)
+def test_application_with_a_conflict_stops_at_the_phone_step(bot, api, bot_admin, known, borrower, kind):
+    conflict(kind, known, borrower)
+    before = list(Person.objects.order_by("pk").values())
+    for answer in ("/start", bf.APPLY_LOAN, "Test Applicant"):
+        bot.handle(message(APPLICANT_ID, answer))
+    bot.handle(message(APPLICANT_ID, contact={"phone_number": "989120000000", "user_id": APPLICANT_ID}))
+    assert_refused(api, before)
+
+
+@pytest.mark.parametrize("kind", CONFLICTS)
+def test_conflict_that_appears_later_is_caught_at_submit(bot, api, bot_admin, known, borrower, kind):
+    for answer in ("/start", bf.APPLY_LOAN):
+        bot.handle(message(APPLICANT_ID, answer))
+    review = {
+        "name": "Test Applicant",
+        "phone": PHONE,
+        "referrer": "Friend C",
+        "relation": "colleague",
+        "amount": 20 * M,
+        "purpose": "rent",
+        "description": "rent",
+        "iban": "IR160120000000001234567890",  # made-up, valid checksum
+        "holder": "Test Applicant",
+        "repayment": "default",
+        "notes": "",
+    }
+    BotSession.objects.get(bale_user_id=APPLICANT_ID).go("apply", "review", review)
+    conflict(kind, known, borrower)
+    before = list(Person.objects.order_by("pk").values())
+    bot.handle(message(APPLICANT_ID, bf.SUBMIT))
+    assert_refused(api, before)
+
+
+@pytest.mark.parametrize("answer", ["/start", bf.CANCEL, "09120000000"])
+def test_leaving_or_staying_at_the_phone_step(bot, api, answer):
+    for text in ("/start", bf.APPLY_LOAN, "Test Applicant", answer):
+        bot.handle(message(APPLICANT_ID, text))
+    step = BotSession.objects.get(bale_user_id=APPLICANT_ID).step
+    assert step == {"/start": "choose", bf.CANCEL: ""}.get(answer, "phone")
+
+
+def test_linked_person_without_a_number_can_still_apply(bot, borrower):
+    borrower.bale_user_id = APPLICANT_ID
+    borrower.save()
+    apply(bot)
+    borrower.refresh_from_db()
+    assert LoanRequest.objects.get().person == borrower and borrower.phone == "+989121234567"
 
 
 # --- messages skipped before the link ------------------------------------------------------------------

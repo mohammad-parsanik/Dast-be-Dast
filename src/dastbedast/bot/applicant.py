@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from django.db import IntegrityError
 from django.db import transaction as db_transaction
 from django.db.models import F
 
@@ -12,7 +13,7 @@ from dastbedast.core.jalali import format_jalali
 from dastbedast.core.money import format_tomans
 from dastbedast.fund.models import BankAccount, LoanRequest, Person
 
-from . import ui
+from . import linking, ui
 from .bale import BaleError, BotApi
 
 log = logging.getLogger(__name__)
@@ -29,9 +30,24 @@ def open_request(bale_user_id: int) -> LoanRequest | None:
     return LoanRequest.objects.filter(person__bale_user_id=bale_user_id, status__in=UNDER_REVIEW).first()
 
 
+def submit(app: Application, bale_user_id: int) -> LoanRequest | None:
+    """Create or link the person, their bank account and a ``new`` loan request (PLAN §5.1).
+
+    ``None`` when the number and the Bale account belong to different people: nothing is created and the
+    admins are told (PLAN §5.5).
+    """
+    if linking.report_conflict(app.phone, bale_user_id):
+        return None
+    try:
+        return _create(app, bale_user_id)
+    except IntegrityError:  # a link made in the meantime; anything else is a real error
+        if linking.report_conflict(app.phone, bale_user_id):
+            return None
+        raise
+
+
 @db_transaction.atomic
-def submit(app: Application, bale_user_id: int) -> LoanRequest:
-    """Create or link the person, their bank account and a ``new`` loan request (PLAN §5.1)."""
+def _create(app: Application, bale_user_id: int) -> LoanRequest:
     by_phone = Person.objects.select_for_update().filter(phone=app.phone).first()
     by_bale = Person.objects.select_for_update().filter(bale_user_id=bale_user_id).first()
     person = by_phone or by_bale
@@ -53,8 +69,6 @@ def submit(app: Application, bale_user_id: int) -> LoanRequest:
             changed.append("referrer_text")
         elif person.referrer_text != app.referrer_text:
             notes.append(f"معرف اعلام‌شده در این درخواست: {app.referrer_text}")
-        if by_bale is not None and by_phone is not None and by_bale != by_phone:
-            notes.append("هشدار: شماره تأییدشده متعلق به شخص دیگری با شناسه بله دیگر است؛ بررسی شود.")
         if app.name != person.name:
             notes.append(f"نام اعلام‌شده: {app.name}")
         if changed:

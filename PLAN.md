@@ -245,6 +245,10 @@ For each Jalali month, from the current month through the next 12:
   | a person linked to another Bale id, or this Bale id belongs to someone else | nothing changes; neutral reply, and the admins get a task (at most one a day per person and Bale id) |
   | nobody | nobody is created; told to contact the fund's admin |
 
+  A loan application follows the same rule, checked when the number is shared and again on submit: if the number
+  and the Bale account point at different people (including an account whose owner is on file with another
+  number), nothing is created, the reply is neutral and the admins get the task.
+
   Replies never name anyone or show financial data. An admin can still type the Bale id on the person's page,
   which is also how a bot admin who is a lender gets linked, since their `/start` opens the admin menu.
 - **Reminders skipped before the link** are released on the next scheduler pass if the rule that made them would
