@@ -127,8 +127,9 @@ def release_requested() -> int:
         if r.template == rules.PAYOUT_SENT:
             tx = Transaction.objects.filter(pk=int(r.key.rpartition(":t")[2])).first()
             count += bool(tx and notify_payout(tx, None))
-        elif r.agreement is not None and r.agreement.active_version is not None:
-            if r.key == _deferral_key(r.agreement.active_version.pk):
+        elif r.agreement is not None:
+            version = r.agreement.active_version
+            if version is not None and r.key == _deferral_key(version.pk):
                 count += bool(notify_deferral(r.agreement, None))
     return count
 
