@@ -269,7 +269,10 @@ def move_requests(
 
     Returns False when they are already there.
     """
-    before = list(loan_queue().select_for_update())
+    # Lock first, then read the order: on PostgreSQL a query that waited for another move's locks still returns
+    # rows sorted by the positions from before that move. (SQLite serialises writers, so tests cannot show this.)
+    list(LoanRequest.objects.select_for_update().filter(status__in=LoanRequest.IN_QUEUE).order_by("pk"))
+    before = list(loan_queue())
     picked = {r.pk for r in requests}
     if not picked or not picked <= {r.pk for r in before}:
         raise ServiceError("این درخواست در صف بررسی نیست.")
