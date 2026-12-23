@@ -10,7 +10,7 @@ from django import forms
 from django.utils import timezone
 
 from dastbedast.core.jalali import format_jalali, parse_jalali
-from dastbedast.core.money import RIALS_PER_TOMAN, format_tomans, parse_amount, to_ascii_digits
+from dastbedast.core.money import format_tomans, parse_toman_amount, to_ascii_digits
 
 
 class TomanAmountField(forms.Field):
@@ -35,15 +35,10 @@ class TomanAmountField(forms.Field):
             return None
         if isinstance(value, int):
             return value
-        whole, _, tenth = to_ascii_digits(str(value)).strip().partition(".")
         try:
-            tomans = parse_amount(whole)
-            rials = int(tenth) if tenth else 0
+            return parse_toman_amount(str(value))
         except ValueError as exc:
             raise forms.ValidationError("مبلغ را به عدد و به تومان وارد کنید.") from exc
-        if not 0 <= rials < RIALS_PER_TOMAN or len(tenth) > 1:
-            raise forms.ValidationError("مبلغ را به عدد و به تومان وارد کنید.")
-        return tomans * RIALS_PER_TOMAN + (rials if tomans >= 0 else -rials)
 
 
 class JalaliDateFormField(forms.Field):

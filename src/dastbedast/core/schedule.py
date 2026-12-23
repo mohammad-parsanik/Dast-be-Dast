@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from .jalali import JMonth, parse_jalali
-from .money import INSTALLMENT_UNIT, parse_amount, tomans_to_rials
+from .money import INSTALLMENT_UNIT, parse_toman_amount
 
 DEFAULT_INSTALLMENTS = 6
 LOAN_FIRST_OFFSET = 1  # first borrower installment: end of the month after disbursement
@@ -111,7 +111,7 @@ def parse_rows(text: str) -> list[tuple[date, int]]:
         try:
             if m is None:
                 raise ValueError("expected a date and an amount")
-            due, amount = parse_jalali(m[1]), tomans_to_rials(parse_amount(m[2]))
+            due, amount = parse_jalali(m[1]), parse_toman_amount(m[2])
         except ValueError as exc:
             raise RowError(number, "not a date and an amount") from exc
         if amount <= 0:

@@ -58,6 +58,16 @@ def test_bad_custom_rows_change_nothing(client_op, opened, operator, borrower, r
     assert ln.schedule_versions.count() == 1
 
 
+def test_prefilled_rows_with_a_fraction_of_a_toman_can_be_submitted(client_op, opened, operator, borrower):
+    ln = loan(opened, borrower, 45_670_068, jat(1405, 7, 10), operator)
+    form = client_op.get(reverse("admin:fund_agreement_schedule", args=[ln.pk])).context["form"]
+    rows = form["rows"].value()
+    assert rows.endswith(".8")
+    before = ln.plan()
+    assert post(client_op, ln, action="custom", rows=rows).status_code == 302
+    assert ln.schedule_versions.count() == 2 and ln.plan() == before
+
+
 def test_custom_needs_a_reason_and_defer_needs_months(client_op, opened, operator, borrower):
     ln = loan(opened, borrower, 30 * M, jat(1405, 7, 10), operator)
     assert post(client_op, ln, action="custom", rows="1405/10/30 3,000,000", reason="").status_code == 200

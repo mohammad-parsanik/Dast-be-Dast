@@ -131,11 +131,21 @@ def test_parse_rows():
     first, second = s.parse_rows(text)
     assert first == (JMonth(1405, 9).last_day(), 20 * M) and second[1] == 5 * M
     assert s.parse_rows(" \n") == []
+    assert s.parse_rows("1405/09/30 4,567,006.8")[0][1] == 45_670_068
 
 
 @pytest.mark.parametrize(
     "bad",
-    ["1405/09/30", "2,000,000", "1405/13/01 5", "1405/09/30 -5", "1405/09/30 0", "1405/09/30 abc", "1405/09/29 1"],
+    [
+        "1405/09/30",
+        "2,000,000",
+        "1405/13/01 5",
+        "1405/09/30 -5",
+        "1405/09/30 0",
+        "1405/09/30 abc",
+        "1405/09/30 1.25",
+        "1405/09/29 1",
+    ],
 )
 def test_parse_rows_names_the_bad_line(bad):
     with pytest.raises(s.RowError) as exc:
