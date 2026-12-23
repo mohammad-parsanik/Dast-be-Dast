@@ -1,9 +1,11 @@
 import pytest
+from django.contrib.auth.models import Permission, User
+from django.utils import timezone
 
 from dastbedast.bot import admin_flow, digest
 from dastbedast.bot.applicant import notify_status_changes
 from dastbedast.bot.bale import BaleClient, BaleError
-from dastbedast.bot.models import BotSession
+from dastbedast.bot.models import BotAdmin, BotSession
 from dastbedast.core import bot_flow as bf
 from dastbedast.fund import services
 from dastbedast.fund.models import BankAccount, LoanRequest, Person, Transaction
@@ -213,6 +215,26 @@ def test_admin_reorders_the_request_list(bot, api, bot_admin, borrower, operator
     assert "در صف بررسی نیست" in api.last_text(ADMIN_ID)
     bot.handle(callback(APPLICANT_ID, f"rq:f:{first.pk}"))  # not an admin
     assert listed() == [second.pk, first.pk, approved.pk]
+
+
+@pytest.mark.parametrize("action", ["c", "r", "a", "A", "m", "x", "X", "f", "u", "d"])
+def test_request_buttons_need_the_change_permission(bot, api, borrower, action):
+    viewer = User.objects.create_user("viewer", password="x", is_staff=True)
+    viewer.user_permissions.add(Permission.objects.get(codename="view_loanrequest"))
+    BotAdmin.objects.create(user=viewer, bale_user_id=ADMIN_ID)
+    borrower.referrer_approved_at = timezone.now()  # nothing but the permission stands in the way
+    borrower.save()
+    status = {"c": "new", "r": "new"}.get(action, "referrer_approved")
+    pks = [
+        LoanRequest.objects.create(person=borrower, requested_amount=M, purpose="rent", status=status).pk for _ in "abc"
+    ]
+    bot.handle(message(ADMIN_ID, admin_flow.REQUESTS))  # may look
+    assert f"rq:f:{pks[2]}" in api.buttons(ADMIN_ID)
+    bot.handle(callback(ADMIN_ID, f"rq:{action}:{pks[1]}"))
+    assert "اجازه تغییر درخواست را ندارید" in api.last_text(ADMIN_ID)
+    assert [r.pk for r in services.loan_queue()] == pks
+    assert set(LoanRequest.objects.values_list("status", "agreement")) == {(status, None)}
+    assert BotSession.objects.get(bale_user_id=ADMIN_ID).flow == ""
 
 
 def test_digest(bot, api, bot_admin, opened, borrower, superuser):
