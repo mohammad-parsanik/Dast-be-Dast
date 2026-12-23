@@ -18,6 +18,7 @@ FOLLOW_UP = "follow_up"  # goes to the admins, not the borrower
 PLEDGE_MONTH = "pledge_month"
 PAYOUT_SENT = "payout_sent"
 PAYOUT_DEFERRED = "payout_deferred"
+LENDER_WELCOME = "lender_welcome"
 
 LEAD_DAYS = 3  # borrower is reminded this many days before the due date
 GRACE_DAYS = 3  # ...and this many days after it, the operators get a follow-up task
@@ -30,6 +31,7 @@ LABELS = {
     PLEDGE_MONTH: "یادآوری کمک ماهانه حامی",
     PAYOUT_SENT: "اطلاع واریز به وام‌دهنده",
     PAYOUT_DEFERRED: "اطلاع تعویق بازپرداخت وام‌دهنده",
+    LENDER_WELCOME: "خوشامد به وام‌دهنده و توضیح ریسک",
 }
 
 DEFAULT_TEMPLATES = {
@@ -49,6 +51,12 @@ DEFAULT_TEMPLATES = {
     PAYOUT_SENT: "{name} عزیز، سلام.\nمبلغ {amount} تومان از طرف صندوق «دست به دست» به حساب شما واریز شد.",
     PAYOUT_DEFERRED: (
         "{name} عزیز، سلام.\nبا پوزش، بازپرداخت {amount} تومانی شما به {due_date} موکول شد.\nسپاس از صبوری شما."
+    ),
+    LENDER_WELCOME: (
+        "{name} عزیز، سلام.\nاز اینکه به صندوق قرض‌الحسنه «دست به دست» قرض داده‌اید سپاسگزاریم.\n"
+        "پول شما بدون سود به کسانی وام داده می‌شود که نیاز ضروری دارند. این کار ریسک دارد: اگر وام‌گیرنده‌ها "
+        "قسط‌هایشان را دیر بدهند یا نتوانند بدهند، ممکن است بازپرداخت شما عقب بیفتد یا بخشی از آن برنگردد.\n"
+        "اگر پرسشی دارید با مدیر صندوق تماس بگیرید."
     ),
 }
 
