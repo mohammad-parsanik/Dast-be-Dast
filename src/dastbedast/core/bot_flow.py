@@ -1,12 +1,15 @@
-"""Borrower application conversation for the Bale bot (PLAN §5.1). Pure Python, no Bale or Django.
+"""Conversations of the Bale bot for non-admins: loan application (PLAN §5.1) and registering a number to
+receive messages (PLAN §5.5). Pure Python, no Bale or Django.
 
 The conversation is a state machine: ``handle(step, data, incoming)`` returns the next step, the updated
 data (JSON-serialisable) and the replies to send. When the applicant submits, ``Outcome.submitted`` holds
-the finished application. Amounts are entered in tomans and stored in rials.
+the finished application; when someone registers, ``Outcome.registered_phone`` holds their verified number.
+Amounts are entered in tomans and stored in rials.
 """
 
 from __future__ import annotations
 
+import enum
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,6 +27,8 @@ SAME_NAME = "به نام خودم است"
 SUBMIT = "ارسال درخواست"
 RESTART = "از اول وارد می‌کنم"
 SHARE_PHONE = "ارسال شماره موبایل من"
+APPLY_LOAN = "درخواست وام"
+REGISTER = "ثبت شماره برای دریافت پیام‌ها"
 
 MAX_TOMANS = 10_000_000_000  # sanity bound on a typed amount
 
@@ -68,6 +73,7 @@ class Outcome:
     data: dict[str, Any]
     replies: list[Reply] = field(default_factory=list)
     submitted: Application | None = None
+    registered_phone: str | None = None
     cancelled: bool = False
 
 
@@ -75,7 +81,35 @@ def _cancel_row() -> tuple[str, ...]:
     return (CANCEL,)
 
 
+class Registration(enum.Enum):
+    """What came of matching a verified number to the people on file."""
+
+    LINKED = "linked"
+    ALREADY = "already"
+    CONFLICT = "conflict"
+    UNKNOWN = "unknown"
+
+
+def registration_reply(result: Registration) -> Reply:
+    """Says nothing about who the number belongs to, nor any financial detail."""
+    text = {
+        Registration.LINKED: "شماره شما ثبت شد. از این پس پیام‌های صندوق را همین‌جا دریافت می‌کنید.",
+        Registration.ALREADY: "شماره شما پیش‌تر ثبت شده است و پیام‌های صندوق را همین‌جا دریافت می‌کنید.",
+        Registration.CONFLICT: "ثبت شماره شما نیاز به بررسی دارد. موضوع به مدیران صندوق اطلاع داده می‌شود.",
+        Registration.UNKNOWN: "این شماره در صندوق ثبت نشده است. لطفاً با مدیر صندوق تماس بگیرید.",
+    }[result]
+    return Reply(text, remove_keyboard=True)
+
+
 def _prompt(step: str, data: dict[str, Any]) -> Reply:
+    if step == "choose":
+        return Reply("چه کاری می‌خواهید انجام دهید؟", ((APPLY_LOAN,), (REGISTER,)))
+    if step == "register":
+        return Reply(
+            "برای دریافت پیام‌های صندوق، دکمه زیر را بزنید تا شماره موبایل شما از طریق بله فرستاده شود.",
+            (_cancel_row(),),
+            ask_contact=SHARE_PHONE,
+        )
     if step == "name":
         return Reply("نام و نام خانوادگی خود را بنویسید.", (_cancel_row(),))
     if step == "phone":
@@ -129,11 +163,16 @@ ORDER = ["name", "phone", "referrer", "relation", "amount", "purpose", "descript
 ORDER += ["repayment", "notes", "review"]
 
 
+def welcome() -> Outcome:
+    """/start: apply for a loan, or register a number to receive the fund's messages."""
+    return Outcome("choose", {}, [Reply("سلام. به بازوی صندوق «دست به دست» خوش آمدید."), _prompt("choose", {})])
+
+
 def begin() -> Outcome:
     return Outcome(
         "name",
         {},
-        [Reply("سلام. با چند سؤال کوتاه درخواست وام قرض‌الحسنه شما ثبت می‌شود."), _prompt("name", {})],
+        [Reply("با چند سؤال کوتاه درخواست وام قرض‌الحسنه شما ثبت می‌شود."), _prompt("name", {})],
     )
 
 
@@ -165,7 +204,7 @@ def _text(value: str | None, limit: int) -> str | None:
 
 def _accept(step: str, data: dict[str, Any], msg: Incoming) -> str | None:
     """Store the answer for ``step`` in ``data``; return an error message if it is not acceptable."""
-    if step == "phone":
+    if step in ("phone", "register"):
         if msg.phone is None:
             return "لطفاً با دکمه «ارسال شماره موبایل من» شماره را بفرستید؛ تایپ شماره پذیرفته نمی‌شود."
         if not msg.own_contact:
@@ -248,9 +287,13 @@ def _application(data: dict[str, Any]) -> Application:
 def handle(step: str, data: dict[str, Any], msg: Incoming) -> Outcome:
     data = dict(data)
     if msg.text is not None and msg.text.strip() in (CANCEL, "/cancel"):
-        return Outcome(
-            "", {}, [Reply("درخواست لغو شد. هر وقت خواستید /start را بزنید.", remove_keyboard=True)], cancelled=True
-        )
+        return Outcome("", {}, [Reply("لغو شد. هر وقت خواستید /start را بزنید.", remove_keyboard=True)], cancelled=True)
+    if step == "choose":
+        choice = (msg.text or "").strip()
+        if choice == APPLY_LOAN:
+            return begin()
+        following = "register" if choice == REGISTER else step
+        return Outcome(following, {}, [_prompt(following, {})])
     if step == "review":
         choice = (msg.text or "").strip()
         if choice == SUBMIT:
@@ -261,5 +304,7 @@ def handle(step: str, data: dict[str, Any], msg: Incoming) -> Outcome:
     error = _accept(step, data, msg)
     if error:
         return Outcome(step, data, [Reply(error), _prompt(step, data)])
+    if step == "register":
+        return Outcome("", {}, registered_phone=data["phone"])
     following = ORDER[ORDER.index(step) + 1]
     return Outcome(following, data, [_prompt(following, data)])

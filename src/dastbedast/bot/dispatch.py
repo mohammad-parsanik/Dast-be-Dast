@@ -1,4 +1,4 @@
-"""Route Bale updates to the applicant or admin conversation. Only private chats are served."""
+"""Route Bale updates to the public (apply or register) or admin conversation. Only private chats are served."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from django.contrib.auth.models import AbstractBaseUser
 from dastbedast.core import bot_flow
 from dastbedast.core.bot_flow import Incoming, Reply
 
-from . import admin_flow, applicant, ui
+from . import admin_flow, applicant, linking, ui
 from .bale import BaleError, BotApi
 from .models import BotAdmin, BotSession
 
 log = logging.getLogger(__name__)
 
-APPLY = "apply"
-HELP = "برای ثبت درخواست وام /start و برای دیدن وضعیت درخواست /status را بزنید."
+APPLY = "apply"  # the public conversation; its steps tell applying and registering apart
+HELP = "برای درخواست وام یا ثبت شماره /start و برای دیدن وضعیت درخواست /status را بزنید."
 
 
 class Bot:
@@ -76,7 +76,7 @@ class Bot:
                 session.reset()
                 ui.send(self.api, chat_id, Reply(applicant.status_text(pending), remove_keyboard=True))
                 return
-            out = bot_flow.begin()
+            out = bot_flow.welcome()
         elif text == "/status":
             person = applicant.person_for(user_id)
             latest = person.loan_requests.order_by("-created_at").first() if person else None
@@ -86,6 +86,11 @@ class Bot:
             out = bot_flow.handle(session.step, session.data, incoming(msg, user_id))
         else:
             ui.send(self.api, chat_id, HELP)
+            return
+        if out.registered_phone is not None:
+            result = linking.register(out.registered_phone, user_id)
+            session.reset()
+            ui.send(self.api, chat_id, bot_flow.registration_reply(result))
             return
         if out.submitted is not None:
             if applicant.open_request(user_id) is not None:

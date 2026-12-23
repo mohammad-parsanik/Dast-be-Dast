@@ -19,7 +19,7 @@ PASARGAD_OUT = "201.8000.2xxxxxx9.1\n-30,000,000\n07/21_11:00\nمانده: 1,000
 
 def apply(bot, user_id=APPLICANT_ID, contact_owner=None):
     bot.handle(message(user_id, "/start"))
-    for answer in ["Test Applicant"]:
+    for answer in [bf.APPLY_LOAN, "Test Applicant"]:
         bot.handle(message(user_id, answer))
     owner = user_id if contact_owner is None else contact_owner
     bot.handle(message(user_id, contact={"phone_number": "989121234567", "user_id": owner}))

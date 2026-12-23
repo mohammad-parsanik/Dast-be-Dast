@@ -7,7 +7,7 @@ IBAN = "IR160120000000001234567890"  # made-up, valid checksum
 
 
 def run(answers):
-    out = bf.begin()
+    out = bf.handle("choose", {}, Incoming(text=bf.APPLY_LOAN))
     for answer in answers:
         out = bf.handle(out.step, out.data, answer if isinstance(answer, Incoming) else Incoming(text=answer))
     return out
@@ -100,3 +100,26 @@ def test_commands_are_not_accepted_as_answers():
     out = bf.begin()
     again = bf.handle(out.step, out.data, Incoming(text="/help"))
     assert again.step == "name"
+
+
+def test_start_offers_applying_or_registering():
+    out = bf.welcome()
+    assert out.step == "choose" and out.replies[-1].options == ((bf.APPLY_LOAN,), (bf.REGISTER,))
+    assert bf.handle(out.step, out.data, Incoming(text=bf.APPLY_LOAN)).step == "name"
+    assert bf.handle(out.step, out.data, Incoming(text="something else")).step == "choose"
+    assert bf.handle(out.step, out.data, Incoming(phone="989121234567", own_contact=True)).step == "choose"
+    register = bf.handle(out.step, out.data, Incoming(text=bf.REGISTER))
+    assert register.step == "register" and register.replies[-1].ask_contact
+
+
+def test_register_accepts_only_the_senders_own_mobile():
+    for refused in (
+        Incoming(text="09121234567"),
+        Incoming(phone="989121234567", own_contact=False),
+        Incoming(phone="982188888888", own_contact=True),
+    ):
+        out = bf.handle("register", {}, refused)
+        assert out.step == "register" and out.registered_phone is None and out.replies[-1].ask_contact
+    done = bf.handle("register", {}, Incoming(phone="0098 912 123 4567", own_contact=True))
+    assert done.registered_phone == "+989121234567" and done.step == "" and done.data == {}
+    assert bf.handle("register", {}, Incoming(text=bf.CANCEL)).cancelled
