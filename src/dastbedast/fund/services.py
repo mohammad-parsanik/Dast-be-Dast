@@ -20,7 +20,8 @@ from dastbedast.core import forecast as fc
 from dastbedast.core import ledger, report
 from dastbedast.core import schedule as sch
 from dastbedast.core.allocation import OpenAgreement, allocate_fifo
-from dastbedast.core.jalali import JMonth
+from dastbedast.core.jalali import JMonth, format_jalali
+from dastbedast.core.money import format_tomans
 from dastbedast.core.sms import ParsedSms, dedupe_key
 
 from .models import (
@@ -129,6 +130,30 @@ def revise_schedule(agreement: Agreement, new_tail: Sequence[sch.Planned], reaso
             raise ServiceError("این قرارداد جدول ندارد اما پرداخت دارد؛ با مدیر کل هماهنگ کنید.")
     _check_plan_total(agreement, plan)
     _save_version(agreement, plan, reason, user)
+
+
+def set_custom_schedule(
+    agreement: Agreement, items: Sequence[tuple[date, int]], reason: str, user: UserLike | None
+) -> None:
+    """Replace the unpaid part with typed ``(date, rials)`` rows (PLAN §3).
+
+    A past date is almost always a typing mistake, so it is refused unless it is the date of an installment
+    that is still unpaid: an overdue one may stay as it is. The part already paid is kept by the revision.
+    """
+    unpaid, total = outstanding(agreement), sum(amount for _, amount in items)
+    if total != unpaid:
+        raise ServiceError(
+            f"جمع ردیف‌ها {format_tomans(total)} تومان است ولی مانده قرارداد {format_tomans(unpaid)} تومان."
+        )
+    open_dates = {p.due_date for p in sch.unpaid_part(agreement.plan(), paid_total(agreement))}
+    for due, _ in items:
+        if due < today() and due not in open_dates:
+            raise ServiceError(f"تاریخ {format_jalali(due)} گذشته است.")
+    try:
+        tail = sch.custom(unpaid, items)
+    except sch.ScheduleError as exc:
+        raise ServiceError(str(exc)) from exc
+    revise_schedule(agreement, tail, reason, user)
 
 
 def defer(agreement: Agreement, months: int, reason: str, user: UserLike | None) -> None:

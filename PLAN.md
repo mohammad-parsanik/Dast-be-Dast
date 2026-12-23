@@ -49,7 +49,8 @@ Every flow maps onto **Agreement → Schedule → Installments**, with **Transac
 - `balloon(skip_months)`: nothing for N months, then the whole amount (e.g. "nothing for 3 months, then all")
 - `single(date)`: one payment at a fixed, possibly far-off, date (used for subordinated lenders who agree on a date)
 - `custom`: free list of `(due_date, amount)`, typed one row per line (Jalali date, tomans). Unlike the other
-  templates it keeps the exact day typed, so one row is also a `single(date)` on an exact day
+  templates it keeps the exact day typed, so one row is also a `single(date)` on an exact day.
+  Past dates are refused, except the date of an installment that is still unpaid (an overdue one may stay as it is)
 - `subordinated`: no dates; paid when the surplus rule fires (§4.3)
 
 ### Dates and amounts

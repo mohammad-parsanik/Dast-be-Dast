@@ -66,7 +66,7 @@ def format_jalali(d: date) -> str:
     return f"{j.year:04d}/{j.month:02d}/{j.day:02d}"
 
 
-_JALALI_RE = re.compile(r"^\s*(\d{2,4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})\s*$")
+_JALALI_RE = re.compile(r"^\s*(\d{4}|\d{2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})\s*$")
 
 
 def parse_jalali(text: str) -> date:

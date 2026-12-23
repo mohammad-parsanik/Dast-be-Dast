@@ -17,6 +17,15 @@ def client_op(client, operator):
     return client
 
 
+@pytest.fixture(autouse=True)
+def at(monkeypatch):
+    def set_today(y, m, d):
+        monkeypatch.setattr(services, "today", lambda: jat(y, m, d).date())
+
+    set_today(1405, 8, 25)
+    return set_today
+
+
 def post(client, agreement, **data):
     return client.post(reverse("admin:fund_agreement_schedule", args=[agreement.pk]), {"reason": "agreed", **data})
 
@@ -50,6 +59,9 @@ def test_custom_replaces_only_the_unpaid_part(client_op, opened, operator, borro
         "1405/10/30 1,500,000\n1405/10/30 1,500,000",
         "1405/10/30 4,000,000\n1405/11/30 -1,000,000",
         "someday 3,000,000",
+        "140/10/30 3,000,000",  # mistyped years
+        "1045/10/30 3,000,000",
+        "1405/08/24 3,000,000",  # yesterday
     ],
 )
 def test_bad_custom_rows_change_nothing(client_op, opened, operator, borrower, rows):
@@ -66,6 +78,23 @@ def test_prefilled_rows_with_a_fraction_of_a_toman_can_be_submitted(client_op, o
     before = ln.plan()
     assert post(client_op, ln, action="custom", rows=rows).status_code == 302
     assert ln.schedule_versions.count() == 2 and ln.plan() == before
+
+
+def test_only_dates_already_on_the_schedule_may_be_past(client_op, opened, operator, borrower, at):
+    ln = loan(opened, borrower, 30 * M, jat(1405, 7, 10), operator)
+    pay(opened, borrower, 2 * M, jat(1405, 8, 20), operator)
+    at(1405, 9, 5)  # the first installment, due 1405/08/30, is part paid and overdue
+    # The paid part keeps its past date although every new row is in the future.
+    assert post(client_op, ln, action="custom", rows="1405/12/01 2,800,000").status_code == 302
+    assert ln.plan()[0] == Planned(JMonth(1405, 8).last_day(), 2 * M)
+    # An overdue installment can be left as it is while the rest changes, but no new past date can be typed.
+    other = loan(opened, borrower, 30 * M, jat(1405, 7, 10), operator)
+    bad = "1405/08/29 500,000\n1405/12/01 2,500,000"
+    assert post(client_op, other, action="custom", rows=bad).status_code == 200
+    assert other.schedule_versions.count() == 1
+    good = "1405/08/30 500,000\n1405/12/01 2,500,000"
+    assert post(client_op, other, action="custom", rows=good).status_code == 302
+    assert [c.due_date for c in services.overdue()[-1].missed] == [JMonth(1405, 8).last_day()]
 
 
 def test_custom_needs_a_reason_and_defer_needs_months(client_op, opened, operator, borrower):

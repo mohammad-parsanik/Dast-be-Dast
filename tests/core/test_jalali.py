@@ -44,7 +44,7 @@ def test_parse_and_format():
     assert parse_jalali("05-07-10") == d
 
 
-@pytest.mark.parametrize("bad", ["", "1405/13/01", "1405/07/31", "yesterday"])
+@pytest.mark.parametrize("bad", ["", "1405/13/01", "1405/07/31", "yesterday", "140/09/30", "5/09/30", "14055/09/30"])
 def test_parse_rejects(bad):
     with pytest.raises(ValueError):
         parse_jalali(bad)

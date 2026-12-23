@@ -266,12 +266,7 @@ class AgreementAdmin(SimpleHistoryAdmin):
                 if data["action"] == "defer":
                     services.defer(obj, data["months"], data["reason"], request.user)
                 elif data["action"] == "custom":
-                    total = sum(amount for _, amount in data["items"])
-                    if total != unpaid:
-                        raise services.ServiceError(
-                            f"جمع ردیف‌ها {tomans(total)} تومان است ولی مانده قرارداد {tomans(unpaid)} تومان."
-                        )
-                    services.revise_schedule(obj, sch.custom(unpaid, data["items"]), data["reason"], request.user)
+                    services.set_custom_schedule(obj, data["items"], data["reason"], request.user)
                 else:
                     if data["first_due"] is None or unpaid <= 0:
                         raise services.ServiceError("اولین سررسید لازم است و قرارداد باید مانده داشته باشد.")
