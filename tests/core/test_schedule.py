@@ -124,3 +124,20 @@ def test_revision_preserves_paid_status(principal, count, paid_fraction, months)
     assert sum(p.amount for p in new) == principal
     assert s.settled_part(new, paid) == s.settled_part(plan, paid)
     assert sum(c.remaining for c in s.cover(new, paid)) == principal - paid
+
+
+def test_parse_rows():
+    text = "1405/09/30 2,000,000\n\n۱۴۰۵/۱۱/۱۵: ۵۰۰٬۰۰۰ تومان\n"
+    first, second = s.parse_rows(text)
+    assert first == (JMonth(1405, 9).last_day(), 20 * M) and second[1] == 5 * M
+    assert s.parse_rows(" \n") == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["1405/09/30", "2,000,000", "1405/13/01 5", "1405/09/30 -5", "1405/09/30 0", "1405/09/30 abc", "1405/09/29 1"],
+)
+def test_parse_rows_names_the_bad_line(bad):
+    with pytest.raises(s.RowError) as exc:
+        s.parse_rows("1405/09/29 100\n" + bad)
+    assert exc.value.line == 2

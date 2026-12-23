@@ -8,12 +8,13 @@ covers installments in due-date order, which is how each installment's status is
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from .jalali import JMonth
-from .money import INSTALLMENT_UNIT
+from .jalali import JMonth, parse_jalali
+from .money import INSTALLMENT_UNIT, parse_amount, tomans_to_rials
 
 DEFAULT_INSTALLMENTS = 6
 LOAN_FIRST_OFFSET = 1  # first borrower installment: end of the month after disbursement
@@ -22,6 +23,14 @@ DEPOSIT_FIRST_OFFSET = 2  # first lender payout: end of the second month after d
 
 class ScheduleError(ValueError):
     pass
+
+
+class RowError(ScheduleError):
+    """A line of a typed schedule could not be used; ``line`` counts from 1."""
+
+    def __init__(self, line: int, reason: str) -> None:
+        super().__init__(f"line {line}: {reason}")
+        self.line = line
 
 
 @dataclass(frozen=True)
@@ -87,6 +96,30 @@ def custom(principal: int, items: Sequence[tuple[date, int]]) -> list[Planned]:
     if sum(p.amount for p in plan) != principal:
         raise ScheduleError("installments must add up to the principal")
     return plan
+
+
+_ROW_RE = re.compile(r"^\s*([^\s:،]+)\s*[\s:،]\s*(.+?)\s*(?:تومان)?\s*$")
+
+
+def parse_rows(text: str) -> list[tuple[date, int]]:
+    """Typed rows for ``custom``: a Jalali date and a toman amount per line → ``(date, rials)``."""
+    rows: list[tuple[date, int]] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        m = _ROW_RE.match(line)
+        try:
+            if m is None:
+                raise ValueError("expected a date and an amount")
+            due, amount = parse_jalali(m[1]), tomans_to_rials(parse_amount(m[2]))
+        except ValueError as exc:
+            raise RowError(number, "not a date and an amount") from exc
+        if amount <= 0:
+            raise RowError(number, "amount must be positive")
+        if any(due == d for d, _ in rows):  # reminders are keyed by due date
+            raise RowError(number, "date repeated")
+        rows.append((due, amount))
+    return rows
 
 
 def default_loan(principal: int, disbursed_on: date) -> list[Planned]:

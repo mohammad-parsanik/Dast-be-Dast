@@ -113,12 +113,38 @@ class ScheduleForm(forms.Form):
     ACTIONS = [
         ("defer", "تعویق همه اقساط باقی‌مانده"),
         ("equal", "تقسیم مانده به اقساط مساوی"),
-        ("balloon", "یکجا در یک ماه مشخص"),
+        ("balloon", "یکجا در یک ماه مشخص (مثلاً تاریخ دور توافق‌شده)"),
+        ("custom", "جدول دلخواه (تاریخ و مبلغ هر قسط)"),
     ]
     action = forms.ChoiceField(label="نوع تغییر", choices=ACTIONS)
-    months = forms.IntegerField(label="تعداد ماه (تعویق) / تعداد قسط", min_value=1, initial=1)
-    first_due = JalaliDateFormField(label="اولین سررسید (یا سررسید یکجا)", required=False)
+    months = forms.IntegerField(label="تعداد ماه (تعویق) / تعداد قسط", min_value=1, initial=1, required=False)
+    first_due = JalaliDateFormField(
+        label="اولین سررسید (یا سررسید یکجا)", required=False, help_text="سررسید، آخرین روز همان ماه ثبت می‌شود."
+    )
+    rows = forms.CharField(
+        label="ردیف‌های جدول دلخواه",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 8, "dir": "ltr", "placeholder": "1405/09/30 2,000,000"}),
+        help_text="هر سطر یک قسط: تاریخ شمسی، فاصله، مبلغ به تومان. جمع ردیف‌ها باید برابر مانده باشد.",
+    )
     reason = forms.CharField(label="دلیل", max_length=300)
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean() or {}
+        action = data.get("action")
+        if action in ("defer", "equal") and not data.get("months") and "months" not in self.errors:
+            self.add_error("months", "تعداد لازم است.")
+        if action == "custom":
+            try:
+                data["items"] = sch.parse_rows(data.get("rows", ""))
+            except sch.RowError as exc:
+                self.add_error(
+                    "rows", f"سطر {exc.line} درست نیست: یک تاریخ شمسی غیرتکراری و یک مبلغ مثبت به تومان بنویسید."
+                )
+            else:
+                if not data["items"]:
+                    self.add_error("rows", "دست‌کم یک ردیف لازم است.")
+        return data
 
 
 class AdjustForm(forms.Form):
@@ -230,14 +256,23 @@ class AgreementAdmin(SimpleHistoryAdmin):
         obj = get_object_or_404(Agreement, pk=pk)
         if not self.has_change_permission(request, obj):
             return HttpResponseRedirect(reverse("admin:index"))
-        form = ScheduleForm(request.POST or None)
+        unpaid = services.outstanding(obj)
+        tail = sch.unpaid_part(obj.plan(), services.paid_total(obj))
+        rows = "\n".join(f"{format_jalali(p.due_date)} {format_tomans(p.amount)}" for p in tail)
+        form = ScheduleForm(request.POST or None, initial={"rows": rows})
         if request.method == "POST" and form.is_valid():
             data = form.cleaned_data
             try:
                 if data["action"] == "defer":
                     services.defer(obj, data["months"], data["reason"], request.user)
+                elif data["action"] == "custom":
+                    total = sum(amount for _, amount in data["items"])
+                    if total != unpaid:
+                        raise services.ServiceError(
+                            f"جمع ردیف‌ها {tomans(total)} تومان است ولی مانده قرارداد {tomans(unpaid)} تومان."
+                        )
+                    services.revise_schedule(obj, sch.custom(unpaid, data["items"]), data["reason"], request.user)
                 else:
-                    unpaid = services.outstanding(obj)
                     if data["first_due"] is None or unpaid <= 0:
                         raise services.ServiceError("اولین سررسید لازم است و قرارداد باید مانده داشته باشد.")
                     month = JMonth.of(data["first_due"])
@@ -251,7 +286,7 @@ class AgreementAdmin(SimpleHistoryAdmin):
             else:
                 messages.success(request, "جدول جدید ثبت شد.")
                 return HttpResponseRedirect(reverse("admin:fund_agreement_change", args=[pk]))
-        return self._form_page(request, obj, form, f"تغییر جدول — {obj}")
+        return self._form_page(request, obj, form, f"تغییر جدول — {obj} — مانده {tomans(unpaid)} تومان")
 
     def adjust_view(self, request: HttpRequest, pk: int) -> HttpResponse:
         obj = get_object_or_404(Agreement, pk=pk)
